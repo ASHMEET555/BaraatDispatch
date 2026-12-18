@@ -1,9 +1,9 @@
 # Ashmeet status
 
-- Owner / task / state: Ashmeet / A9 / REVIEW
-- Branch / base / contract: a/A9-decision-evidence / 84c774c / v1
-- Completed: Structured fixture evidence, accessible coordinator review, write-up, credits, and release evidence matrix.
-- Evidence: 106 dispatch and 37 operations tests passed. Web build, 9 AWS unit tests, 23 people browser tests, and the coordinator keyboard/evidence smoke test passed.
-- Environment: Local fixtures and browser harness.
-- Dependencies: Real AWS proposal integration and deployed three-session evidence.
-- Next: Team reviews one deployment SHA, redacted evidence and video before A10.
+- Owner: Ashmeet
+- A1–A8: Merged. A8 acceptance and timings are in [the acceptance matrix](../../docs/dispatch/a8-acceptance.md).
+- A9: Merged through [PR #17](https://github.com/ASHMEET555/BaraatDispatch/pull/17) at `4a4621a`. Fixture decision evidence, coordinator review, credits, and write-up are complete.
+- Verified locally: 106 dispatch, 37 operations, 9 AWS unit, and 23 browser tests. Production build and coordinator keyboard check passed.
+- Environment: Synthetic fixtures and a local browser. Staging verification is pending.
+- Open dependency: [Real planner and deployed T16](requests/staging-rehearsal.md).
+- Next task: A10 awaits authorization and the shared release checks.
