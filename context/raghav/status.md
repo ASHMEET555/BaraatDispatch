@@ -1,22 +1,21 @@
 # Status
 
-Owner / task / state: Raghav (`IrrelevantGuy69`) / R4 (R1–R3 VERIFIED local/fixture; R4 both live adapters independently probed `LIVE_SUCCESS`, Aviationstack `+00:00` timezone offset check open for R5/C4) / ACTIVE -> REVIEW
-Updated IST / branch / base SHA / tested SHA / contract version: 2026-12-18 20:44 IST / dev/raghav / 0ca0386 / working tree (uncommitted) / v1
+Owner / task / state: Raghav (`IrrelevantGuy69`) / R5 (R1–R5 local/fixture/Playwright E2E VERIFIED; R4 live adapters independently probed `LIVE_SUCCESS`) / ACTIVE -> REVIEW
+Updated IST / branch / base SHA / tested SHA / contract version: 2026-12-18 21:04 IST / dev/raghav / db9daa6 / working tree (uncommitted) / v1
 Completed and observable behavior:
-  - Implemented pure-stdlib `UrllibHttpClient`, secret redaction (`redact_secrets`), integer/HTTP-date `Retry-After` parsing, and rate-limit header capture in `packages/operations/src/operations/http_client.py`.
-  - Upgraded `providers.py` for RailRadar (`GET /v1/trains/{number}/live`, Bearer auth, `{ success, data, meta }`, exceptions, `currentLocation`, `401`/`403`/`404`/`422`/`429`, future-`actualAt` routed to `estimatedAt`, `SCHEDULED`/`ON_TIME` + `>5m` delay promoted to `DELAYED` while preserving `raw_provenance["providerStatus"]`) and Aviationstack (`GET /flights`, `access_key` redaction, `free_tier_mode` + discovery `limit=1`/`match_first`, ranked row match, null/partial `codeshared` safety, `landed` -> `baggage_ready=False`, `validation_error` + `error.code` mapping), preserving C4 `aws/src/poller/app.py` compatibility.
-  - Added quota-aware `PollingPlanner` (`RAILRADAR_POLICY`, `AVIATIONSTACK_POLICY`), independent `SourceHealth` (`build_source_health`), and redacted CLI probe (`python -m operations.live_probe --any-flight --limit 1 --inspect-keys`).
-  - Independently probed both live adapters (`LIVE_SUCCESS`): RailRadar `12919` (`498/500` monthly, `29/30` per-minute remaining) and Aviationstack `6E246` -> `DEL` discovery (`isMock: false`, `baggageReady: false` even with `data[].arrival.baggage` `str`, `arrival.delay: null`, `data[].live: null`, no rate-limit headers; earlier `AI801` confirmed clean `NO_RESULT`).
-  - Added `useOnlineStatus()`, reconnect `AbortController` + `reconcileInFlightRef` guards, removed `locale` from `bootstrap` deps, offline action gating + `Retry & Reconcile` alert, `offline_then_reconcile` mock scenario, independent `ArrivalHealth` UI, Wait-metric honesty in `GuestPage`, and 97/97 EN/HI copy parity in `web/src/people/`.
-  - Documented RailRadar + Aviationstack live findings in `docs/product/providers.md` and filed `context/raghav/requests/v1-people-wire-alignment.md`.
+  - Fixed Aviationstack `+00:00` local-wall-clock timestamp quirk in `packages/operations/src/operations/providers.py` using `arrival.timezone` (`zoneinfo.ZoneInfo` + stdlib fallback table, `raw_provenance["timezoneNormalizedFrom"] = "arrival.timezone"`) with `6E246` (`+00:00` + `Asia/Kolkata` -> `+05:30`) regression test.
+  - Hardened R5 backend state machine and projections (`models.py`, `transitions.py`, `projections.py`, `tests/test_r5_flows.py`): structured `IssueKind`, `PENDING_COORDINATOR_ACK` close gate (`ISSUE_REQUIRES_COORDINATOR_ACK`), coordinator-only `ACKNOWLEDGE_ISSUE` & `RECORD_HANDOFF`, `ONBOARD_PASSENGERS_PROTECTED` active-run protection, `unresolved_group_ids`, rejected-plan null inbox suppression, logical-ID dedup, monotonic revision suppression, and `merge_inbox_entries` cursor pagination.
+  - Completed R5 frontend flows in `web/src/people/` (`types.ts`, `i18n.ts`, `mockApi.ts`, `DriverPage.tsx`, `GuestPage.tsx`): Report Issue drawer with category/note + coordinator ack/handoff banners, `409` manifest diff + explicit review gate, Private Inbox cursor pagination (`Load earlier updates`) + suppressed-instruction counter, `401`/`403` recovery screens, multi-tab sync (`localStorage` + `BroadcastChannel`), and 112/112 EN/HI copy parity.
+  - Built standalone Playwright E2E package in `tests/browser/` (own `package.json`, lockfile, Vite harness mounting `{ DriverPage, GuestPage, ArrivalHealth }`) with 4 specs covering T06 UI, T09, T10, and simultaneous multi-tab Driver/Guest write-order races.
+  - Updated `docs/product/providers.md` with R4 RailRadar (`12919`, `498/500` monthly) & Aviationstack (`6E246` -> `DEL`, `baggageReady: false`) live probe evidence plus confirmed R5 `arrival.timezone` fix.
 Files changed / commands run / pass-fail counts / evidence path:
-  - `packages\operations\.venv\Scripts\pytest.exe packages\operations -v` -> 29 passed, 0 failed in 1.11s
-  - `packages\operations\.venv\Scripts\python.exe -m operations.live_probe --mode both --env-file __none__.env --inspect-keys` -> `SKIPPED_MISSING_ENV` (zero secrets printed)
-  - `node --experimental-strip-types` EN/HI parity -> EN: 97, HI: 97, missing: 0, extra: 0
-  - `.\web\node_modules\.bin\tsc.cmd -p web\tsconfig.json --noEmit` & strict `tsc` on `web/src/people/index.ts` -> 0 errors; `npm --prefix web run build` -> passed (31 modules)
-Environment: fixture | local | live provider (RailRadar `12919` `LIVE_SUCCESS`, `498/500` monthly / `29/30` min; Aviationstack `6E246` -> `DEL` `LIVE_SUCCESS`, no quota headers)
+  - `packages\operations\.venv\Scripts\pytest.exe packages\operations -v` -> 34 passed, 0 failed
+  - `packages\operations\.venv\Scripts\python.exe -m operations.live_probe --mode both --env-file __none__.env --inspect-keys` -> `SKIPPED_MISSING_ENV` (0 secrets)
+  - `node --experimental-strip-types` EN/HI parity -> EN: 112, HI: 112, missing: 0
+  - `.\web\node_modules\.bin\tsc.cmd -p web\tsconfig.json --noEmit`, strict `tsc` on `web\src\people\index.ts`, `npm --prefix tests/browser run typecheck`, `npm --prefix web run build` -> 0 errors (31 modules)
+  - `npm --prefix tests/browser test` (headless `msedge`) -> 12 passed, 0 failed
+Environment: fixture | local | browser harness (`127.0.0.1:4173`, headless `msedge`) | R4 live provider probes recorded (`RailRadar 12919`, `Aviationstack 6E246`)
 Dependency or decision needed / owner / fallback being used:
-  - Verify Aviationstack `+00:00` timestamp offset vs `arrival.timezone` against actual IST arrival time before treating as UTC in R5/C4 / `goel-raghav` + Raghav / `free_tier_mode` local filtering & `MockHttpClient`.
-  - `/v1/sessions/exchange` & `/v1/me/*` wire alignment (`context/raghav/requests/v1-people-wire-alignment.md`) / Ashmeet & `goel-raghav` / `mockApi.ts`.
-  - `web/src/shell.tsx` (`Slots`) wiring (`DriverPage`, `GuestPage`, `ArrivalHealth`) / Ashmeet / `web/src/people/index.ts` ready.
-Next independent task / integration check / known limits: Verify Aviationstack `+00:00` vs `arrival.timezone` handling for R5/C4, then implement `tests/browser/` Playwright journeys (`R6`/`T09`/`T10`/`T16`). Aviationstack does not emit rate-limit quota headers; `PollingPlanner` relies on local request budgeting (`100/month`).
+  - Review & integrate `/v1/sessions/exchange` and `/v1/me/*` wire alignment (`context/raghav/requests/v1-people-wire-alignment.md`) / Ashmeet & `goel-raghav` / `MockPeopleApi` multi-tab local double.
+  - Wire `{ DriverPage, GuestPage, ArrivalHealth }` from `web/src/people/index.ts` into `web/src/main.tsx` (`Slots`) / Ashmeet / standalone harness in `tests/browser/harness/` when `BASE_URL` unset.
+Next independent task / integration check / known limits: Commit and open PR (`dev/raghav` -> `main`) after user approval, then re-run `BASE_URL=<preview_or_deployed_url> npm --prefix tests/browser test` once `web/src/main.tsx` and AWS `/v1` routes are integrated.

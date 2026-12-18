@@ -7,6 +7,8 @@ import type {
   GuestView,
   InboxEntry,
   InboxResponse,
+  IssueKind,
+  IssueStatus,
   MockScenario,
   ReadinessRequest,
   ReadinessState,
@@ -47,7 +49,12 @@ interface MockRunRecord {
   boardedGroupIds: string[];
   noShowGroupIds: string[];
   issueReported: string | null;
+  issueKind: IssueKind | null;
+  issueStatus: IssueStatus | null;
+  issueReportedAt: string | null;
   handoffNote: string | null;
+  handoffTargetRunId: string | null;
+  handoffTargetCabId: string | null;
   coordinatorAckRequired: boolean;
   groupIds: string[];
 }
@@ -64,6 +71,9 @@ interface MockState {
   inboxByGroup: Record<string, InboxEntry[]>;
   seenIdempotency: Record<string, DriverView | GuestView>;
 }
+
+const STORAGE_KEY = "baraat_dispatch_mock_state_v1";
+const CHANNEL_NAME = "baraat_dispatch_mock_sync";
 
 function buildInitialG1State(): MockState {
   return {
@@ -149,7 +159,12 @@ function buildInitialG1State(): MockState {
         boardedGroupIds: [],
         noShowGroupIds: [],
         issueReported: null,
+        issueKind: null,
+        issueStatus: null,
+        issueReportedAt: null,
         handoffNote: null,
+        handoffTargetRunId: null,
+        handoffTargetCabId: null,
         coordinatorAckRequired: false,
         groupIds: ["G1", "G2"],
       },
@@ -170,7 +185,12 @@ function buildInitialG1State(): MockState {
         boardedGroupIds: [],
         noShowGroupIds: [],
         issueReported: null,
+        issueKind: null,
+        issueStatus: null,
+        issueReportedAt: null,
         handoffNote: null,
+        handoffTargetRunId: null,
+        handoffTargetCabId: null,
         coordinatorAckRequired: false,
         groupIds: ["G3"],
       },
@@ -191,7 +211,12 @@ function buildInitialG1State(): MockState {
         boardedGroupIds: [],
         noShowGroupIds: [],
         issueReported: null,
+        issueKind: null,
+        issueStatus: null,
+        issueReportedAt: null,
         handoffNote: null,
+        handoffTargetRunId: null,
+        handoffTargetCabId: null,
         coordinatorAckRequired: false,
         groupIds: ["G4"],
       },
@@ -260,20 +285,73 @@ function nextLegalActionForRun(run: MockRunRecord): DriverAction | null {
 
 export class MockPeopleApi implements PeopleTransport {
   private state: MockState = buildInitialG1State();
+  private channel: BroadcastChannel | null = null;
+
+  constructor() {
+    this.syncFromStorage();
+    if (typeof window !== "undefined") {
+      try {
+        if ("BroadcastChannel" in window) {
+          this.channel = new BroadcastChannel(CHANNEL_NAME);
+          this.channel.onmessage = () => {
+            this.syncFromStorage();
+          };
+        }
+        window.addEventListener("storage", (evt) => {
+          if (evt.key === STORAGE_KEY) {
+            this.syncFromStorage();
+          }
+        });
+      } catch {
+        // Ignore restricted storage contexts
+      }
+      (window as unknown as Record<string, unknown>).__baraatMock = this;
+    }
+  }
+
+  private syncFromStorage(): void {
+    if (typeof window === "undefined") return;
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as MockState;
+      if (parsed && parsed.weddingId && parsed.runs && parsed.groups) {
+        this.state = parsed;
+      }
+    } catch {
+      // Ignore invalid local storage state
+    }
+  }
+
+  private persistToStorage(): void {
+    if (typeof window === "undefined") return;
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
+      this.channel?.postMessage({ revision: this.state.revision });
+    } catch {
+      // Ignore storage quota or private browsing errors
+    }
+  }
 
   getScenario(): MockScenario {
+    this.syncFromStorage();
     return this.state.scenario;
   }
 
   resetMockState(): void {
     this.state = buildInitialG1State();
+    this.persistToStorage();
   }
 
   setScenario(scenario: MockScenario): void {
-    // Reset cleanly when switching to normal or driver_arrived so state stays predictable & idempotent
-    if (scenario === "normal" || scenario === "manual_override") {
+    if (
+      scenario === "normal" ||
+      scenario === "manual_override" ||
+      scenario === "race_driver_first"
+    ) {
       this.resetMockState();
       this.state.scenario = scenario;
+      this.persistToStorage();
       return;
     }
 
@@ -281,6 +359,98 @@ export class MockPeopleApi implements PeopleTransport {
       this.resetMockState();
       this.state.scenario = scenario;
       this.state.offlinePendingReconcile = true;
+      this.persistToStorage();
+      return;
+    }
+
+    if (scenario === "pooled_partial_no_show") {
+      this.resetMockState();
+      this.state.scenario = scenario;
+      const r1 = this.state.runs.R1;
+      r1.state = "ARRIVED";
+      r1.rosterLocked = true;
+      r1.meetingPointConfirmed = "Gate 2";
+      r1.version += 1;
+      this.state.revision += 1;
+      this.state.groups.G1.readinessState = "VEHICLE_AT_MEETING_POINT";
+      this.state.groups.G2.readinessState = "VEHICLE_AT_MEETING_POINT";
+      this.persistToStorage();
+      return;
+    }
+
+    if (scenario === "driver_issue_handoff") {
+      this.resetMockState();
+      this.state.scenario = scenario;
+      const r1 = this.state.runs.R1;
+      r1.state = "PICKED_UP";
+      r1.rosterLocked = true;
+      r1.meetingPointConfirmed = "Gate 2";
+      r1.boardedGroupIds = ["G1", "G2"];
+      r1.version = 3;
+      this.state.revision = 4;
+      this.state.groups.G1.readinessState = "PICKED_UP";
+      this.state.groups.G2.readinessState = "PICKED_UP";
+      this.persistToStorage();
+      return;
+    }
+
+    if (scenario === "race_planner_first") {
+      this.resetMockState();
+      this.state.scenario = scenario;
+      // Bump authoritative server state while an already-open Driver tab holds rev 1 / ver 1
+      this.state.revision = 2;
+      this.state.runs.R1.version = 2;
+      this.state.runs.R1.origin = "NDLS · Gate 4 (Reassigned)";
+      this.state.groups.G1.meetingPoint = "Gate 4";
+      this.state.groups.G2.meetingPoint = "Gate 4";
+      this.persistToStorage();
+      return;
+    }
+
+    if (scenario === "reassigned_suppress_old_inbox") {
+      this.resetMockState();
+      this.state.scenario = scenario;
+      this.state.revision = 4;
+      this.state.runs.R1.origin = "NDLS · Gate 4";
+      this.state.groups.G1.meetingPoint = "Gate 4";
+      this.state.groups.G1.readinessState = "WAITING_INDOORS";
+      this.state.inboxByGroup.G1 = [
+        {
+          logicalMessageId: "101:rev4:G1:REASSIGNED",
+          revision: 4,
+          changeKind: "REASSIGNED",
+          messageKey: "guest.status.reassigned",
+          createdAt: "2026-12-19T05:08:00+05:30",
+          approachInstruction: false,
+        },
+        {
+          logicalMessageId: "101:rev3:G1:WAIT_INDOORS",
+          revision: 3,
+          changeKind: "GATE_UPDATED",
+          messageKey: "guest.status.wait_indoors",
+          createdAt: "2026-12-19T05:07:00+05:30",
+          approachInstruction: false,
+        },
+        {
+          logicalMessageId: "101:rev2:G1:OLD_ARRIVED",
+          revision: 2,
+          changeKind: "DRIVER_ARRIVED",
+          messageKey: "guest.status.approach_meeting_point",
+          createdAt: "2026-12-19T05:06:00+05:30",
+          suppressed: true,
+          meetingPoint: null,
+          approachInstruction: false,
+        },
+        {
+          logicalMessageId: "101:rev1:G1:ASSIGNED",
+          revision: 1,
+          changeKind: "ASSIGNED",
+          messageKey: "guest.status.wait_indoors",
+          createdAt: "2026-12-19T04:45:00+05:30",
+          approachInstruction: false,
+        },
+      ];
+      this.persistToStorage();
       return;
     }
 
@@ -310,14 +480,75 @@ export class MockPeopleApi implements PeopleTransport {
           });
         }
       }
+      this.persistToStorage();
       return;
     }
 
     this.state.scenario = scenario;
     this.state.offlinePendingReconcile = false;
+    this.persistToStorage();
+  }
+
+  /**
+   * Mock-only coordinator/planner simulation helper for multi-tab race & handoff testing.
+   */
+  simulatePlannerReassign(runId: string, newMeetingPoint: string): { ok: boolean; code?: string; revision: number } {
+    this.syncFromStorage();
+    const run = this.state.runs[runId];
+    if (!run) return { ok: false, code: "RUN_NOT_FOUND", revision: this.state.revision };
+    if (run.rosterLocked || run.state === "EN_ROUTE" || run.state === "ARRIVED" || run.state === "PICKED_UP") {
+      return { ok: false, code: "ONBOARD_PASSENGERS_PROTECTED", revision: this.state.revision };
+    }
+    this.state.revision += 1;
+    run.version += 1;
+    run.origin = `NDLS · ${newMeetingPoint}`;
+    for (const gid of run.groupIds) {
+      this.state.groups[gid].meetingPoint = newMeetingPoint;
+      this.state.inboxByGroup[gid].unshift({
+        logicalMessageId: `101:rev${this.state.revision}:${gid}:GATE_UPDATED`,
+        revision: this.state.revision,
+        changeKind: "GATE_UPDATED",
+        messageKey: "guest.status.wait_indoors",
+        createdAt: new Date().toISOString(),
+        meetingPoint: newMeetingPoint,
+        approachInstruction: false,
+      });
+    }
+    this.state.lastSyncAt = new Date().toISOString();
+    this.persistToStorage();
+    return { ok: true, revision: this.state.revision };
+  }
+
+  simulateCoordinatorAckAndHandoff(
+    runId = "R1",
+    targetRunId = "R2",
+    targetCabId = "Cab 02",
+    note = "Relief cab dispatched; passengers handed off safely"
+  ): DriverView {
+    this.syncFromStorage();
+    const run = this.state.runs[runId];
+    if (!run) {
+      throw new PeopleApiError({
+        statusCode: 404,
+        code: "RUN_NOT_FOUND",
+        message: "Run not found.",
+        retryable: false,
+      });
+    }
+    run.issueStatus = "HANDED_OFF";
+    run.coordinatorAckRequired = false;
+    run.handoffTargetRunId = targetRunId;
+    run.handoffTargetCabId = targetCabId;
+    run.handoffNote = note;
+    run.version += 1;
+    this.state.revision += 1;
+    this.state.lastSyncAt = new Date().toISOString();
+    this.persistToStorage();
+    return this.projectDriver(run.driverId);
   }
 
   reconcileAfterOffline(): void {
+    this.syncFromStorage();
     if (!this.state.offlinePendingReconcile) return;
     this.state.offlinePendingReconcile = false;
     this.state.scenario = "normal";
@@ -337,6 +568,7 @@ export class MockPeopleApi implements PeopleTransport {
       approachInstruction: false,
     });
     this.state.lastSyncAt = new Date().toISOString();
+    this.persistToStorage();
   }
 
   private checkSignal(options?: RequestOptions): void {
@@ -346,7 +578,7 @@ export class MockPeopleApi implements PeopleTransport {
   }
 
   private assertScenarioAllowsRead(session: ScopedSession): void {
-    if (this.state.scenario === "expired_401") {
+    if (this.state.scenario === "expired_401" || this.state.scenario === "session_expired_401") {
       throw new PeopleApiError({
         statusCode: 401,
         code: "SESSION_EXPIRED",
@@ -354,7 +586,7 @@ export class MockPeopleApi implements PeopleTransport {
         retryable: false,
       });
     }
-    if (this.state.scenario === "forbidden_403") {
+    if (this.state.scenario === "forbidden_403" || this.state.scenario === "guest_wrong_scope_403") {
       throw new PeopleApiError({
         statusCode: 403,
         code: "FORBIDDEN_SCOPE",
@@ -430,8 +662,13 @@ export class MockPeopleApi implements PeopleTransport {
       nextLegalAction: nextLegalActionForRun(run),
       lastSyncAt: this.state.lastSyncAt,
       coordinatorAckRequired: run.coordinatorAckRequired,
+      issueKind: run.issueKind,
+      issueStatus: run.issueStatus,
       issueReported: run.issueReported,
       handoffNote: run.handoffNote,
+      handoffTargetRunId: run.handoffTargetRunId,
+      handoffTargetCabId: run.handoffTargetCabId,
+      issueReportedAt: run.issueReportedAt,
       staleFeed: this.state.scenario === "offline",
       isMock: true,
     };
@@ -492,7 +729,12 @@ export class MockPeopleApi implements PeopleTransport {
     options?: RequestOptions
   ): Promise<ScopedSession> {
     this.checkSignal(options);
-    if (invitationToken.includes("expired") || this.state.scenario === "expired_401") {
+    this.syncFromStorage();
+    if (
+      invitationToken.includes("expired") ||
+      this.state.scenario === "expired_401" ||
+      this.state.scenario === "session_expired_401"
+    ) {
       throw new PeopleApiError({
         statusCode: 401,
         code: "TOKEN_EXPIRED",
@@ -500,7 +742,11 @@ export class MockPeopleApi implements PeopleTransport {
         retryable: false,
       });
     }
-    if (this.state.scenario === "forbidden_403") {
+    if (
+      invitationToken.includes("forbidden") ||
+      this.state.scenario === "forbidden_403" ||
+      this.state.scenario === "guest_wrong_scope_403"
+    ) {
       throw new PeopleApiError({
         statusCode: 403,
         code: "FORBIDDEN_SCOPE",
@@ -538,6 +784,7 @@ export class MockPeopleApi implements PeopleTransport {
     options?: RequestOptions
   ): Promise<DriverView | GuestView> {
     this.checkSignal(options);
+    this.syncFromStorage();
     this.assertScenarioAllowsRead(session);
     if (this.state.scenario === "offline_then_reconcile" && this.state.offlinePendingReconcile) {
       throw new PeopleApiError({
@@ -560,6 +807,7 @@ export class MockPeopleApi implements PeopleTransport {
     options?: RequestOptions
   ): Promise<DriverView> {
     this.checkSignal(options);
+    this.syncFromStorage();
     this.assertScenarioAllowsRead(session);
     if (this.state.scenario === "offline") {
       throw new PeopleApiError({
@@ -572,7 +820,11 @@ export class MockPeopleApi implements PeopleTransport {
     if (this.state.scenario === "stale_409") {
       this.state.revision += 1;
       this.state.runs[runId].version += 1;
+      this.state.runs[runId].origin = "NDLS · Gate 4 (Reassigned)";
+      this.state.groups.G1.meetingPoint = "Gate 4";
+      this.state.groups.G2.meetingPoint = "Gate 4";
       this.state.scenario = "normal";
+      this.persistToStorage();
       throw new PeopleApiError({
         statusCode: 409,
         code: "STALE_VERSION",
@@ -635,6 +887,7 @@ export class MockPeopleApi implements PeopleTransport {
       this.state.lastSyncAt = new Date().toISOString();
       const view = this.projectDriver(session.actorId);
       this.state.seenIdempotency[body.idempotencyKey] = view;
+      this.persistToStorage();
       return view;
     } else if (body.action === "BOARD_GROUP" && run.state === "ARRIVED" && body.groupId) {
       if (!run.boardedGroupIds.includes(body.groupId)) {
@@ -673,10 +926,10 @@ export class MockPeopleApi implements PeopleTransport {
       }
       run.state = "PICKED_UP";
     } else if (body.action === "COMPLETE" && run.state === "PICKED_UP") {
-      if (run.issueReported && run.coordinatorAckRequired) {
+      if (run.issueStatus === "PENDING_COORDINATOR_ACK" || (run.issueReported && run.coordinatorAckRequired)) {
         throw new PeopleApiError({
           statusCode: 422,
-          code: "COORDINATOR_ACK_REQUIRED",
+          code: "ISSUE_REQUIRES_COORDINATOR_ACK",
           message: "Coordinator acknowledgment is required before completing.",
           retryable: false,
           currentRevision: this.state.revision,
@@ -684,7 +937,11 @@ export class MockPeopleApi implements PeopleTransport {
       }
       run.state = "COMPLETED";
     } else if (body.action === "REPORT_ISSUE") {
-      run.issueReported = body.issueReason?.trim() || "Driver reported issue";
+      const kind: IssueKind = body.issueKind ?? "OTHER";
+      run.issueKind = kind;
+      run.issueStatus = "PENDING_COORDINATOR_ACK";
+      run.issueReportedAt = new Date().toISOString();
+      run.issueReported = body.issueReason?.trim() || kind;
       run.handoffNote =
         body.handoffNote?.trim() ||
         `Onboard groups protected: ${run.boardedGroupIds.join(", ") || "none"}`;
@@ -704,6 +961,7 @@ export class MockPeopleApi implements PeopleTransport {
     this.state.lastSyncAt = new Date().toISOString();
     const view = this.projectDriver(session.actorId);
     this.state.seenIdempotency[body.idempotencyKey] = view;
+    this.persistToStorage();
     return view;
   }
 
@@ -713,6 +971,7 @@ export class MockPeopleApi implements PeopleTransport {
     options?: RequestOptions
   ): Promise<GuestView> {
     this.checkSignal(options);
+    this.syncFromStorage();
     this.assertScenarioAllowsRead(session);
     if (this.state.scenario === "offline") {
       throw new PeopleApiError({
@@ -755,20 +1014,27 @@ export class MockPeopleApi implements PeopleTransport {
     this.state.lastSyncAt = new Date().toISOString();
     const view = this.projectGuest(gid);
     this.state.seenIdempotency[body.idempotencyKey] = view;
+    this.persistToStorage();
     return view;
   }
 
   async getInbox(
     session: ScopedSession,
-    _cursor?: string | null,
+    cursor?: string | null,
     options?: RequestOptions
   ): Promise<InboxResponse> {
     this.checkSignal(options);
+    this.syncFromStorage();
     this.assertScenarioAllowsRead(session);
     const gid = session.groupId ?? "G1";
+    const allItems = [...(this.state.inboxByGroup[gid] ?? [])];
+    const offset = cursor ? Math.max(0, Number.parseInt(cursor, 10) || 0) : 0;
+    const pageSize = 2;
+    const page = allItems.slice(offset, offset + pageSize);
+    const nextCursor = offset + pageSize < allItems.length ? String(offset + pageSize) : null;
     return {
-      items: [...(this.state.inboxByGroup[gid] ?? [])],
-      nextCursor: null,
+      items: page,
+      nextCursor,
       isMock: true,
     };
   }
@@ -778,6 +1044,7 @@ export class MockPeopleApi implements PeopleTransport {
     options?: RequestOptions
   ): Promise<ArrivalHealthItem[]> {
     this.checkSignal(options);
+    this.syncFromStorage();
     const manual = this.state.scenario === "manual_override";
     const stale = this.state.scenario === "offline" || this.state.offlinePendingReconcile;
     return [
@@ -796,7 +1063,7 @@ export class MockPeopleApi implements PeopleTransport {
         latestIso: "2026-12-19T05:55:00+05:30",
         isHeuristic: true,
         retryAfterSec: null,
-        quotaRemaining: 420,
+        quotaRemaining: 498,
         feedConflict: false,
         manualRecoveryRecommended: stale,
         manualOverride: manual

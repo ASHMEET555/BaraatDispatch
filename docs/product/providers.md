@@ -1,8 +1,8 @@
-# Provider Integration Specifications (R1–R4)
+# Provider Integration Specifications (R1–R5)
 
 > **Status:** Live adapters implemented and independently probed in `packages/operations/` (`UrllibHttpClient`, `fetch_train`, `fetch_flight`, `PollingPlanner`, `live_probe.py`). Never commit real API keys, tokens, or unredacted payloads.
-> - **RailRadar (`12919`):** Live probe succeeded (`LIVE_SUCCESS`, remaining quota `498/500` monthly, `29/30` per-minute); future-`actualAt` & status-vs-delay parser fixes applied and regression-tested locally.
-> - **Aviationstack (`6E246` → `DEL`):** Live probe succeeded (`LIVE_SUCCESS`, discovery mode `--any-flight --inspect-keys`, `isMock: false`); earlier `AI801` probe returned clean `NO_RESULT`. See timezone caveat below (`+00:00` suffix vs `arrival.timezone`) before treating as UTC in R5/C4.
+> - **RailRadar (`12919` → `NDLS`):** Live probe succeeded (`LIVE_SUCCESS`, remaining quota `498/500` monthly, `29/30` per-minute); future-`actualAt` & status-vs-delay parser fixes applied and regression-tested locally.
+> - **Aviationstack (`6E246` → `DEL`):** Live probe succeeded (`LIVE_SUCCESS`, discovery mode `--any-flight --inspect-keys`, `baggageReady: false`, `isMock: false`); earlier `AI801` probe returned clean `NO_RESULT`. Confirmed `+00:00` local-wall-clock quirk fixed in R5 via `arrival.timezone` (`zoneinfo.ZoneInfo` + stdlib fallback).
 
 ---
 
@@ -35,11 +35,11 @@
 | **Authentication Scheme** | Query param `access_key=<FLIGHT_API_KEY>` (strictly redacted from all errors, logs, URLs, and provenance) |
 | **Query Parameters** | `flight_iata` (or `flight_number`), `arr_iata`, optional `flight_date` (omitted when `free_tier_mode=True` to avoid plan restrictions; filtered locally by `flight_date` + `arrival.iata`) |
 | **Required Identifiers** | Operating service IATA (`AI801`), service date (`YYYY-MM-DD`), destination airport IATA (`DEL`); `flight.codeshared` deduplicated to operating flight |
-| **Timezone** | ISO-8601 timestamps from `arrival.scheduled`, `arrival.estimated`, `arrival.actual`; missing values stay `None` (never substitute `0` delay or current time). **Caveat:** Observed live probe returned `scheduledAt: 2026-12-19T05:30:00+00:00` alongside `arrival.timezone` — verify whether `+00:00` represents local airport wall-clock time or true UTC against actual IST arrival time before treating as UTC in R5/C4 |
+| **Timezone** | ISO-8601 timestamps from `arrival.scheduled`, `arrival.estimated`, `arrival.actual`; missing values stay `None` (never substitute `0` delay or current time). **R5 confirmed fix:** Aviationstack live responses emit local airport wall-clock time suffixed with `+00:00` alongside `arrival.timezone` (e.g. `Asia/Kolkata`); `_normalize_aviationstack_dt()` in `providers.py` strips placeholder `+00:00` and applies `arrival.timezone` (`zoneinfo.ZoneInfo` + stdlib fallback table, recording `raw_provenance["timezoneNormalizedFrom"] = "arrival.timezone"`), keeping `isMock: true` explicit non-UTC fixtures untouched |
 | **Status Vocabulary** | `scheduled` → `SCHEDULED`; `active` → `IN_FLIGHT`; `landed` → `ARRIVED` (`landedOnly=True`, `baggage_ready=False`); `cancelled` → `CANCELLED`; `diverted` → `DIVERTED`; `incident` → `INCIDENT` (immediate `ARRIVAL_EXCEPTION`) |
 | **Error Mapping** | `invalid_access_key` → `INVALID_CREDENTIALS`; `rate_limit_reached`/`usage_limit_reached`/`daily_usage_limit_reached` → `RATE_LIMIT`; `https_access_restricted`/`function_access_restricted` → `CONFIG_OR_PLAN_RESTRICTED`; empty `data: []` → `NO_RESULT` (verified on `AI801` `2026-12-18`) |
 | **Free-Tier Caveats & Polling (`AVIATIONSTACK_POLICY`)** | 100 req/month free-tier budget (`quota_reserve=5`); Aviationstack does **not** emit rate-limit quota headers (`rateLimitHeaders: {}`); `300s` near arrival / `900s` normal / `1800s` far; independent `CircuitBreaker` & `QueryDeduplicator` (including codeshare aliases) |
-| **Test Service & Redacted Live Sample** | Wedding 101 Flight `AI-801` (codeshare `LH-5102`, `DEL` T3) in `packages/operations/fixtures/wedding_101_g1.json`. Redacted discovery live probe (`--any-flight --inspect-keys`, `6E246` → `DEL`): `serviceDate: 2026-12-19`, `status: SCHEDULED`, `scheduledAt: 2026-12-19T05:30:00+00:00`, `estimatedAt: null`, `actualAt: null`, `baggageReady: false` (even with `data[].arrival.baggage` populated as `str`), `codeshareAliases: []`, `isMock: false`, `arrival.delay: null`, `departure.delay: int`, `data[].live: null`. |
+| **Test Service & Redacted Live Sample** | Wedding 101 Flight `AI-801` (codeshare `LH-5102`, `DEL` T3) in `packages/operations/fixtures/wedding_101_g1.json`. Redacted discovery live probe (`--any-flight --inspect-keys`, `6E246` → `DEL`): `serviceDate: 2026-12-19`, `status: SCHEDULED`, raw `scheduledAt: 2026-12-19T05:30:00+00:00` (`arrival.timezone` normalized to `+05:30` in R5), `estimatedAt: null`, `actualAt: null`, `baggageReady: false` (even with `data[].arrival.baggage` populated as `str`), `codeshareAliases: []`, `isMock: false`, `arrival.delay: null`, `departure.delay: int`, `data[].live: null`. |
 
 ---
 

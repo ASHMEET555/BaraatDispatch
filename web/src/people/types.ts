@@ -35,6 +35,16 @@ export type DriverAction =
   | "COMPLETE"
   | "REPORT_ISSUE";
 
+export type IssueKind =
+  | "BREAKDOWN"
+  | "TRAFFIC_BLOCK"
+  | "WRONG_GATE"
+  | "GUEST_DELAY"
+  | "ASSISTANCE_NEEDED"
+  | "OTHER";
+
+export type IssueStatus = "PENDING_COORDINATOR_ACK" | "ACKNOWLEDGED" | "HANDED_OFF";
+
 export type MockScenario =
   | "normal"
   | "driver_arrived"
@@ -43,7 +53,14 @@ export type MockScenario =
   | "stale_409"
   | "expired_401"
   | "forbidden_403"
-  | "manual_override";
+  | "manual_override"
+  | "race_driver_first"
+  | "race_planner_first"
+  | "driver_issue_handoff"
+  | "pooled_partial_no_show"
+  | "guest_wrong_scope_403"
+  | "session_expired_401"
+  | "reassigned_suppress_old_inbox";
 
 export type SourceHealthState =
   | "HEALTHY"
@@ -71,6 +88,7 @@ export interface RunActionRequest {
   idempotencyKey: string;
   groupId?: string;
   meetingPoint?: string;
+  issueKind?: IssueKind;
   issueReason?: string;
   handoffNote?: string;
 }
@@ -129,8 +147,13 @@ export interface DriverView {
   nextLegalAction: DriverAction | null;
   lastSyncAt: string | null;
   coordinatorAckRequired?: boolean;
+  issueKind?: IssueKind | null;
+  issueStatus?: IssueStatus | null;
   issueReported?: string | null;
   handoffNote?: string | null;
+  handoffTargetRunId?: string | null;
+  handoffTargetCabId?: string | null;
+  issueReportedAt?: string | null;
   staleFeed?: boolean;
   isMock: boolean;
 }
