@@ -167,3 +167,147 @@ def test_diversion_and_feed_conflict_handling():
     assert res_conflict.action == "CONFLICT"
     assert res_conflict.event is not None
     assert res_conflict.event.event_type == "FEED_CONFLICT"
+    # Preserves last trusted ETA in readiness
+    assert res_conflict.readiness is not None
+    assert res_conflict.readiness.window.eta == datetime(2026, 12, 19, 5, 45, tzinfo=IST)
+
+
+def test_cross_provider_sequence_not_compared_and_confirmed_readiness_preserved():
+    now = datetime(2026, 12, 19, 4, 45, tzinfo=IST)
+    clock = FrozenClock(now)
+    policy = FreshnessPolicy(slack_min=10)
+    confirmed = datetime(2026, 12, 19, 5, 25, tzinfo=IST)
+
+    src_a = _obs(
+        observed_at=now - timedelta(minutes=2),
+        estimated_at=datetime(2026, 12, 19, 5, 10, tzinfo=IST),
+        source="PROVIDER_A",
+        sequence=50,
+    )
+    src_b = _obs(
+        observed_at=now,
+        estimated_at=datetime(2026, 12, 19, 5, 15, tzinfo=IST),
+        source="PROVIDER_B",
+        sequence=1,  # Lower sequence across a different source must NOT be rejected
+    )
+    res = normalize(src_b, src_a, policy, clock, confirmed_readiness=confirmed)
+    assert res.accepted is True
+    assert res.ignored_reason is None
+    assert res.readiness is not None
+    assert res.readiness.confirmed_readiness == confirmed
+
+
+def test_marginal_crossing_requires_two_consecutive_while_early_and_failures_immediate():
+    now = datetime(2026, 12, 19, 4, 45, tzinfo=IST)
+    clock = FrozenClock(now)
+    policy = FreshnessPolicy(slack_min=10, marginal_band_min=5, fog_severity=0.8)
+
+    prev = _obs(
+        observed_at=now - timedelta(minutes=5),
+        estimated_at=datetime(2026, 12, 19, 5, 10, tzinfo=IST),
+        sequence=1,
+    )
+    # +12 min delay is marginal (10 < 12 <= 15) under fog -> PENDING_CONFIRMATION first
+    marginal_1 = _obs(
+        observed_at=now,
+        estimated_at=datetime(2026, 12, 19, 5, 22, tzinfo=IST),
+        sequence=2,
+    )
+    r1 = normalize(marginal_1, prev, policy, clock)
+    assert r1.action == "PENDING_CONFIRMATION"
+    assert r1.consecutive_marginal_count == 1
+
+    marginal_2 = _obs(
+        observed_at=now + timedelta(minutes=1),
+        estimated_at=datetime(2026, 12, 19, 5, 23, tzinfo=IST),
+        sequence=3,
+    )
+    clock.advance(minutes=1)
+    r2 = normalize(
+        marginal_2,
+        marginal_1,
+        policy,
+        clock,
+        previous_marginal_count=r1.consecutive_marginal_count,
+    )
+    assert r2.action == "TRIGGER_REPAIR"
+
+    # Early readiness (-14 min) triggers immediately without waiting 2 observations
+    early = _obs(
+        observed_at=now + timedelta(minutes=2),
+        estimated_at=datetime(2026, 12, 19, 4, 56, tzinfo=IST),
+        sequence=4,
+    )
+    clock.advance(minutes=1)
+    r_early = normalize(early, prev, policy, clock)
+    assert r_early.action == "TRIGGER_REPAIR"
+
+    # Vehicle failure / confirmed violation triggers immediately
+    r_fail = normalize(marginal_1, prev, policy, clock, vehicle_failure=True)
+    assert r_fail.action == "TRIGGER_REPAIR"
+    assert r_fail.event is not None and r_fail.event.event_type == "ARRIVAL_EXCEPTION"
+
+
+def test_missing_timestamps_remain_unknown_and_rescheduled_or_platform_change_triggers():
+    now = datetime(2026, 12, 19, 4, 45, tzinfo=IST)
+    clock = FrozenClock(now)
+    policy = FreshnessPolicy()
+
+    unknown_obs = ArrivalObservation(
+        arrival_id="T1",
+        mode=Mode.TRAIN,
+        source="MOCK_TRAIN_API",
+        service_number="12301",
+        service_date="2026-12-18",
+        destination="NDLS",
+        scheduled_at=datetime(2026, 12, 19, 5, 0, tzinfo=IST),
+        estimated_at=None,
+        actual_at=None,
+        status=ArrivalStatus.UNKNOWN,
+        observed_at=None,
+        received_at=now,
+        is_mock=True,
+    )
+    res_unknown = normalize(unknown_obs, None, policy, clock)
+    assert res_unknown.readiness is not None
+    assert res_unknown.readiness.window.eta is None
+    assert res_unknown.readiness.window.reliability == "UNKNOWN"
+    assert res_unknown.readiness.predicted_readiness is None
+
+    prev_plat = ArrivalObservation(
+        arrival_id="T1",
+        mode=Mode.TRAIN,
+        source="MOCK_TRAIN_API",
+        service_number="12301",
+        service_date="2026-12-18",
+        destination="NDLS",
+        scheduled_at=datetime(2026, 12, 19, 5, 0, tzinfo=IST),
+        estimated_at=datetime(2026, 12, 19, 5, 0, tzinfo=IST),
+        actual_at=None,
+        status=ArrivalStatus.ON_TIME,
+        observed_at=now - timedelta(minutes=2),
+        received_at=now - timedelta(minutes=2),
+        terminal_or_platform="Platform 1",
+        sequence=1,
+        is_mock=True,
+    )
+    changed_plat = ArrivalObservation(
+        arrival_id="T1",
+        mode=Mode.TRAIN,
+        source="MOCK_TRAIN_API",
+        service_number="12301",
+        service_date="2026-12-18",
+        destination="NDLS",
+        scheduled_at=datetime(2026, 12, 19, 5, 0, tzinfo=IST),
+        estimated_at=datetime(2026, 12, 19, 5, 0, tzinfo=IST),
+        actual_at=None,
+        status=ArrivalStatus.ON_TIME,
+        observed_at=now,
+        received_at=now,
+        terminal_or_platform="Platform 4",
+        sequence=2,
+        is_mock=True,
+    )
+    res_plat = normalize(changed_plat, prev_plat, policy, clock)
+    assert res_plat.event is not None and res_plat.event.event_type == "ARRIVAL_EXCEPTION"
+    assert res_plat.event.payload["terminalChanged"] is True

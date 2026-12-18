@@ -57,6 +57,7 @@ export interface DriverView {
   groups: DriverGroupSummary[];
   nextLegalAction: DriverAction | null;
   lastSyncAt: string | null;
+  coordinatorAckRequired?: boolean;
   isMock: boolean;
 }
 
@@ -83,8 +84,8 @@ export interface ArrivalHealthItem {
   arrivalId: string;
   mode: "TRAIN" | "FLIGHT";
   serviceNumber: string;
-  reliability: "HIGH" | "MEDIUM" | "LOW" | "STALE";
-  ageMinutes: number;
+  reliability: "HIGH" | "MEDIUM" | "LOW" | "STALE" | "UNKNOWN";
+  ageMinutes: number | null;
   earliestIso: string | null;
   latestIso: string | null;
   isHeuristic: boolean;

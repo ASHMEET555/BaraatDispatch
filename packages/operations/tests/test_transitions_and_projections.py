@@ -304,8 +304,160 @@ def test_driver_projection_and_superseded_message():
             "revision": 7,
             "changeKind": "REASSIGNED",
             "supersededForRecipientIds": ["G2"],
-            "guestUpdates": {"G2": {"messageKey": "guest.status.wait_indoors"}},
+            "guestUpdates": {
+                "G2": {
+                    "messageKey": "guest.status.approach_meeting_point",
+                    "meetingPoint": "Gate 2",
+                    "vehicleLabel": "White Innova",
+                    "registration": "DL-XX-0001",
+                    "approachInstruction": True,
+                }
+            },
         },
         guest_g2,
     )
     assert msg.suppressed is True
+    assert msg.payload["approachInstruction"] is False
+    assert msg.payload["meetingPoint"] is None
+
+
+def test_pooled_pickup_guard_and_issue_handoff_blocks_completion_until_ack():
+    snap = _snapshot()
+    driver = ActorContext(actor_id="DRV-1", role="DRIVER", wedding_id="101")
+    coordinator = ActorContext(actor_id="COORD-1", role="COORDINATOR", wedding_id="101")
+
+    # Cannot skip CONFIRMED -> START_JOURNEY
+    bad_skip = transition(
+        snap,
+        driver,
+        DriverCommand("RUN-1", "START_JOURNEY", expected_revision=3, run_version=1, idempotency_key="bad1"),
+    )
+    assert isinstance(bad_skip, TransitionRejection)
+    assert bad_skip.code == "INVALID_STATE_TRANSITION"
+
+    # Advance to ARRIVED and board G1 (G2 still unresolved)
+    arrived_run = Run(
+        run_id="RUN-1",
+        cab_id="CAB-01",
+        driver_id="DRV-1",
+        origin="Gate 2",
+        destination="Hotel",
+        departure=datetime(2026, 12, 19, 5, 15, tzinfo=IST),
+        expected_finish=datetime(2026, 12, 19, 5, 45, tzinfo=IST),
+        turnaround_min=15,
+        group_ids=("G1", "G2"),
+        commitment=CommitmentLevel.LOCKED,
+        state=RunState.ARRIVED,
+        version=3,
+        meeting_point_confirmed="Gate 2",
+        boarded_group_ids=("G1",),
+    )
+    snap_arrived = WeddingSnapshot(
+        wedding_id="101",
+        timezone="Asia/Kolkata",
+        revision=5,
+        groups=snap.groups,
+        cabs=snap.cabs,
+        runs={"RUN-1": arrived_run},
+    )
+    # DriverProjection on pooled trip with unresolved group prompts BOARD_GROUP
+    d_proj = project(snap_arrived, driver)
+    assert isinstance(d_proj, DriverProjection)
+    assert d_proj.next_legal_action == "BOARD_GROUP"
+
+    # Pooled PICK_UP rejected until G2 is boarded or marked no-show
+    pooled_reject = transition(
+        snap_arrived,
+        driver,
+        DriverCommand("RUN-1", "PICK_UP", expected_revision=5, run_version=3, idempotency_key="pool1"),
+    )
+    assert isinstance(pooled_reject, TransitionRejection)
+    assert pooled_reject.code == "UNRESOLVED_GROUPS"
+
+    # Driver reports breakdown with G1 onboard -> preserves onboard group + requires coordinator ack
+    issue_patch = transition(
+        snap_arrived,
+        driver,
+        DriverCommand(
+            "RUN-1",
+            "REPORT_ISSUE",
+            expected_revision=5,
+            run_version=3,
+            idempotency_key="iss1",
+            issue_reason="Flat tyre at Gate 2",
+            handoff_note="G1 waiting safely inside cab; need relief vehicle",
+        ),
+    )
+    assert isinstance(issue_patch, TransitionPatch)
+    assert issue_patch.requires_coordinator_ack is True
+    assert issue_patch.documented_handoff is not None
+    assert issue_patch.documented_handoff["onboardGroupIds"] == ("G1",)
+
+    # Board G2 to reach PICKED_UP while ack is still pending -> COMPLETE must be blocked
+    picked_run = Run(
+        run_id="RUN-1",
+        cab_id="CAB-01",
+        driver_id="DRV-1",
+        origin="Gate 2",
+        destination="Hotel",
+        departure=datetime(2026, 12, 19, 5, 15, tzinfo=IST),
+        expected_finish=datetime(2026, 12, 19, 5, 45, tzinfo=IST),
+        turnaround_min=15,
+        group_ids=("G1", "G2"),
+        commitment=CommitmentLevel.LOCKED,
+        state=RunState.PICKED_UP,
+        version=5,
+        meeting_point_confirmed="Gate 2",
+        boarded_group_ids=("G1", "G2"),
+        issue_reported=issue_patch.run.issue_reported,
+        coordinator_ack_required=True,
+        handoff_note=issue_patch.run.handoff_note,
+        onboard_groups_at_issue=("G1",),
+    )
+    snap_picked = WeddingSnapshot(
+        wedding_id="101",
+        timezone="Asia/Kolkata",
+        revision=7,
+        groups=snap.groups,
+        cabs=snap.cabs,
+        runs={"RUN-1": picked_run},
+    )
+    blocked_complete = transition(
+        snap_picked,
+        driver,
+        DriverCommand("RUN-1", "COMPLETE", expected_revision=7, run_version=5, idempotency_key="cmp1"),
+    )
+    assert isinstance(blocked_complete, TransitionRejection)
+    assert blocked_complete.code == "COORDINATOR_ACK_REQUIRED"
+
+    # Coordinator acknowledges handoff -> driver can now COMPLETE
+    ack_patch = transition(
+        snap_picked,
+        coordinator,
+        DriverCommand(
+            "RUN-1",
+            "ACKNOWLEDGE_ISSUE",
+            expected_revision=7,
+            run_version=5,
+            idempotency_key="ack1",
+            handoff_note="Relief cab dispatched; cleared to close",
+        ),
+    )
+    assert isinstance(ack_patch, TransitionPatch)
+    assert ack_patch.run.coordinator_ack_required is False
+
+    snap_acked = WeddingSnapshot(
+        wedding_id="101",
+        timezone="Asia/Kolkata",
+        revision=ack_patch.new_revision,
+        groups=snap.groups,
+        cabs=snap.cabs,
+        runs={"RUN-1": ack_patch.run},
+    )
+    done_patch = transition(
+        snap_acked,
+        driver,
+        DriverCommand("RUN-1", "COMPLETE", expected_revision=8, run_version=6, idempotency_key="cmp2"),
+    )
+    assert isinstance(done_patch, TransitionPatch)
+    assert done_patch.run.state == RunState.COMPLETED

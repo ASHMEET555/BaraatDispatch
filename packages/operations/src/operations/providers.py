@@ -99,29 +99,93 @@ class QueryDeduplicator:
         default_factory=dict
     )
 
-    def _key(self, query: ArrivalQuery) -> tuple[str, str, str, str]:
-        svc = (query.operating_carrier or "") + query.service_number
-        return (query.mode.value, svc.upper(), query.service_date, query.destination.upper())
+    def _candidate_keys(self, query: ArrivalQuery) -> list[tuple[str, str, str, str]]:
+        svc = query.service_number.upper()
+        keys = [(query.mode.value, svc, query.service_date, query.destination.upper())]
+        if query.operating_carrier:
+            carrier = query.operating_carrier.upper()
+            if not svc.startswith(carrier):
+                keys.append(
+                    (
+                        query.mode.value,
+                        f"{carrier}-{svc}",
+                        query.service_date,
+                        query.destination.upper(),
+                    )
+                )
+        return keys
 
     def get(self, query: ArrivalQuery, now: datetime) -> FetchResult | None:
-        k = self._key(query)
-        entry = self._cache.get(k)
-        if entry is None:
-            return None
-        cached_at, result = entry
-        if (now - cached_at).total_seconds() <= self.ttl_s:
-            return FetchResult(
-                ok=result.ok,
-                observation=result.observation,
-                fault=result.fault,
-                deduplicated=True,
-            )
-        self._cache.pop(k, None)
+        for k in self._candidate_keys(query):
+            entry = self._cache.get(k)
+            if entry is None:
+                continue
+            cached_at, result = entry
+            if (now - cached_at).total_seconds() <= self.ttl_s:
+                return FetchResult(
+                    ok=result.ok,
+                    observation=result.observation,
+                    fault=result.fault,
+                    deduplicated=True,
+                )
+            self._cache.pop(k, None)
         return None
 
     def put(self, query: ArrivalQuery, now: datetime, result: FetchResult) -> None:
-        if result.ok:
-            self._cache[self._key(query)] = (now, result)
+        if not result.ok or result.observation is None:
+            return
+        obs = result.observation
+        tokens = {query.service_number.upper(), obs.service_number.upper()}
+        if obs.operating_service:
+            tokens.add(obs.operating_service.upper())
+        for alias in obs.codeshare_aliases:
+            tokens.add(alias.upper())
+        for token in tokens:
+            k = (query.mode.value, token, query.service_date, query.destination.upper())
+            self._cache[k] = (now, result)
+
+
+@dataclass
+class PollingTracker:
+    """Tracks completed services so adapters stop polling terminal trains/flights."""
+
+    _completed: dict[tuple[str, str, str, str], ArrivalObservation] = field(
+        default_factory=dict
+    )
+
+    def _key(self, mode: Mode, service_number: str, service_date: str, destination: str) -> tuple[str, str, str, str]:
+        return (mode.value, service_number.upper(), service_date, destination.upper())
+
+    def get_completed(self, query: ArrivalQuery) -> ArrivalObservation | None:
+        return self._completed.get(
+            self._key(query.mode, query.service_number, query.service_date, query.destination)
+        )
+
+    def is_terminal(self, obs: ArrivalObservation) -> bool:
+        if obs.status in {
+            ArrivalStatus.CANCELLED,
+            ArrivalStatus.DIVERTED,
+            ArrivalStatus.SKIPPED_STOP,
+        }:
+            return True
+        if obs.status == ArrivalStatus.ARRIVED and obs.actual_at is not None:
+            if obs.mode == Mode.TRAIN:
+                return True
+            if obs.mode == Mode.FLIGHT and obs.baggage_ready:
+                return True
+        return False
+
+    def record(self, query: ArrivalQuery, obs: ArrivalObservation) -> None:
+        if not self.is_terminal(obs):
+            return
+        tokens = {query.service_number, obs.service_number}
+        if obs.operating_service:
+            tokens.add(obs.operating_service)
+        tokens.update(obs.codeshare_aliases)
+        for token in tokens:
+            self._completed[
+                self._key(obs.mode, token, query.service_date, query.destination)
+            ] = obs
 
 
 def _parse_dt(value: Any) -> datetime | None:
@@ -282,11 +346,21 @@ def fetch_train(
     retry_policy: RetryPolicy | None = None,
     circuit_breaker: CircuitBreaker | None = None,
     deduplicator: QueryDeduplicator | None = None,
+    polling_tracker: PollingTracker | None = None,
     clock: Clock | None = None,
 ) -> FetchResult:
     """Fetch and map a train arrival observation or typed fault."""
     clk = clock or SystemClock()
     now = clk.now()
+    if polling_tracker:
+        completed_obs = polling_tracker.get_completed(query)
+        if completed_obs is not None:
+            return FetchResult(
+                ok=True,
+                observation=completed_obs,
+                skipped_completed=True,
+            )
+
     if deduplicator:
         cached = deduplicator.get(query, now)
         if cached is not None:
@@ -315,6 +389,29 @@ def fetch_train(
         return FetchResult(ok=False, fault=fault)
 
     try:
+        resp_train = data.get("trainNumber")
+        if resp_train is not None and str(resp_train) != query.service_number:
+            return FetchResult(
+                ok=False,
+                fault=TypedFault(
+                    kind=FaultKind.NO_RESULT,
+                    provider="TRAIN_ADAPTER",
+                    message=f"Mismatched train number {resp_train} for query {query.service_number}.",
+                    retryable=False,
+                ),
+            )
+        resp_date = data.get("originServiceDate")
+        if resp_date is not None and str(resp_date) != query.service_date:
+            return FetchResult(
+                ok=False,
+                fault=TypedFault(
+                    kind=FaultKind.NO_RESULT,
+                    provider="TRAIN_ADAPTER",
+                    message=f"Mismatched origin service date {resp_date} for query {query.service_date}.",
+                    retryable=False,
+                ),
+            )
+
         stops = data.get("stops")
         stop_record: dict[str, Any] = data
         if isinstance(stops, list):
@@ -337,15 +434,38 @@ def fetch_train(
                         retryable=False,
                     ),
                 )
+            if len(matched) > 1 and query.stop_sequence is None:
+                return FetchResult(
+                    ok=False,
+                    fault=TypedFault(
+                        kind=FaultKind.NO_RESULT,
+                        provider="TRAIN_ADAPTER",
+                        message=f"Multiple stops match {query.destination}; stop_sequence is required.",
+                        retryable=False,
+                    ),
+                )
             stop_record = matched[0]
+        elif (
+            data.get("stationCode") is not None
+            and str(data.get("stationCode")).upper() != query.destination.upper()
+        ):
+            return FetchResult(
+                ok=False,
+                fault=TypedFault(
+                    kind=FaultKind.NO_RESULT,
+                    provider="TRAIN_ADAPTER",
+                    message=f"Destination stop {query.destination} did not match response.",
+                    retryable=False,
+                ),
+            )
 
-        scheduled_at = _parse_dt(stop_record["scheduledAt"])
-        if scheduled_at is None:
-            raise ValueError("Missing scheduledAt")
+        # Missing timestamps remain None (unknown); never substitute current time or 0 delay
+        scheduled_at = _parse_dt(stop_record.get("scheduledAt"))
         estimated_at = _parse_dt(stop_record.get("estimatedAt"))
         actual_at = _parse_dt(stop_record.get("actualAt"))
-        observed_at = _parse_dt(data.get("observedAt")) or now
-        status = ArrivalStatus(str(stop_record.get("status", data.get("status", "UNKNOWN"))))
+        observed_at = _parse_dt(data.get("observedAt"))
+        raw_status = str(stop_record.get("status", data.get("status", "UNKNOWN"))).upper()
+        status = ArrivalStatus(raw_status)
         source = str(data.get("source", "LIVE_TRAIN_API"))
         is_mock = bool(data.get("isMock", False))
     except (KeyError, ValueError, TypeError) as exc:
@@ -375,11 +495,16 @@ def fetch_train(
         sequence=data.get("sequence"),
         terminal_or_platform=stop_record.get("platform"),
         is_mock=is_mock,
-        raw_provenance={"overnight": bool(data.get("overnight", False))},
+        raw_provenance={
+            "overnight": bool(data.get("overnight", False)),
+            "stopSequence": stop_record.get("stopSequence"),
+        },
     )
     res = FetchResult(ok=True, observation=obs)
     if deduplicator:
         deduplicator.put(query, now, res)
+    if polling_tracker:
+        polling_tracker.record(query, obs)
     return res
 
 
@@ -392,11 +517,21 @@ def fetch_flight(
     retry_policy: RetryPolicy | None = None,
     circuit_breaker: CircuitBreaker | None = None,
     deduplicator: QueryDeduplicator | None = None,
+    polling_tracker: PollingTracker | None = None,
     clock: Clock | None = None,
 ) -> FetchResult:
     """Fetch and map a flight arrival observation or typed fault."""
     clk = clock or SystemClock()
     now = clk.now()
+    if polling_tracker:
+        completed_obs = polling_tracker.get_completed(query)
+        if completed_obs is not None:
+            return FetchResult(
+                ok=True,
+                observation=completed_obs,
+                skipped_completed=True,
+            )
+
     if deduplicator:
         cached = deduplicator.get(query, now)
         if cached is not None:
@@ -425,19 +560,73 @@ def fetch_flight(
         return FetchResult(ok=False, fault=fault)
 
     try:
-        scheduled_at = _parse_dt(data["scheduledAt"])
-        if scheduled_at is None:
-            raise ValueError("Missing scheduledAt")
-        estimated_at = _parse_dt(data.get("estimatedAt"))
-        actual_at = _parse_dt(data.get("actualAt"))
-        observed_at = _parse_dt(data.get("observedAt")) or now
-        status = ArrivalStatus(str(data.get("status", "UNKNOWN")))
-        operating_service = str(data.get("operatingService", query.service_number))
-        aliases = tuple(str(a) for a in data.get("codeshareAliases", []))
-        source = str(data.get("source", "LIVE_FLIGHT_API"))
-        is_mock = bool(data.get("isMock", False))
-        # Landing does NOT establish baggage collection or readiness
-        baggage_ready = bool(data.get("baggageClaimReady", False))
+        flight_record: dict[str, Any] = data
+        if isinstance(data.get("flights"), list):
+            q_svc = query.service_number.upper()
+            matched_flights = [
+                f
+                for f in data["flights"]
+                if str(f.get("destination", "")).upper() == query.destination.upper()
+                and str(f.get("serviceDate", query.service_date)) == query.service_date
+                and (
+                    str(f.get("operatingService", "")).upper() == q_svc
+                    or q_svc in [str(a).upper() for a in f.get("codeshareAliases", [])]
+                )
+            ]
+            if not matched_flights:
+                return FetchResult(
+                    ok=False,
+                    fault=TypedFault(
+                        kind=FaultKind.NO_RESULT,
+                        provider="FLIGHT_ADAPTER",
+                        message=f"No matching operating flight for {query.service_number} at {query.destination}.",
+                        retryable=False,
+                    ),
+                )
+            flight_record = matched_flights[0]
+
+        resp_dest = flight_record.get("destination")
+        if resp_dest is not None and str(resp_dest).upper() != query.destination.upper():
+            return FetchResult(
+                ok=False,
+                fault=TypedFault(
+                    kind=FaultKind.NO_RESULT,
+                    provider="FLIGHT_ADAPTER",
+                    message=f"Mismatched destination airport {resp_dest} for query {query.destination}.",
+                    retryable=False,
+                ),
+            )
+        resp_date = flight_record.get("serviceDate")
+        if resp_date is not None and str(resp_date) != query.service_date:
+            return FetchResult(
+                ok=False,
+                fault=TypedFault(
+                    kind=FaultKind.NO_RESULT,
+                    provider="FLIGHT_ADAPTER",
+                    message=f"Mismatched service date {resp_date} for query {query.service_date}.",
+                    retryable=False,
+                ),
+            )
+
+        # Missing timestamps remain None (unknown); never substitute current time or 0 delay
+        scheduled_at = _parse_dt(flight_record.get("scheduledAt"))
+        estimated_at = _parse_dt(flight_record.get("estimatedAt"))
+        actual_at = _parse_dt(flight_record.get("actualAt"))
+        observed_at = _parse_dt(flight_record.get("observedAt") or data.get("observedAt"))
+        raw_status = str(flight_record.get("status", "UNKNOWN")).upper()
+        landed_only = raw_status == "LANDED"
+        if landed_only:
+            status = ArrivalStatus.ARRIVED
+        elif flight_record.get("divertedTo"):
+            status = ArrivalStatus.DIVERTED
+        else:
+            status = ArrivalStatus(raw_status)
+        operating_service = str(flight_record.get("operatingService", query.service_number))
+        aliases = tuple(str(a) for a in flight_record.get("codeshareAliases", []))
+        source = str(flight_record.get("source", data.get("source", "LIVE_FLIGHT_API")))
+        is_mock = bool(flight_record.get("isMock", data.get("isMock", False)))
+        # Landing NEVER establishes baggage collection or guest readiness
+        baggage_ready = bool(flight_record.get("baggageClaimReady", False))
     except (KeyError, ValueError, TypeError) as exc:
         return FetchResult(
             ok=False,
@@ -454,28 +643,31 @@ def fetch_flight(
         mode=Mode.FLIGHT,
         source=source,
         service_number=operating_service,
-        service_date=str(data.get("serviceDate", query.service_date)),
-        destination=str(data.get("destination", query.destination)).upper(),
+        service_date=str(flight_record.get("serviceDate", query.service_date)),
+        destination=str(flight_record.get("destination", query.destination)).upper(),
         scheduled_at=scheduled_at,
         estimated_at=estimated_at,
         actual_at=actual_at,
         status=status,
         observed_at=observed_at,
         received_at=now,
-        sequence=data.get("sequence"),
-        terminal_or_platform=data.get("terminal"),
+        sequence=flight_record.get("sequence", data.get("sequence")),
+        terminal_or_platform=flight_record.get("terminal"),
         operating_service=operating_service,
         codeshare_aliases=aliases,
         baggage_ready=baggage_ready,
         is_mock=is_mock,
         raw_provenance={
-            "divertedTo": data.get("divertedTo"),
-            "terminalChanged": bool(data.get("terminalChanged", False)),
+            "divertedTo": flight_record.get("divertedTo"),
+            "terminalChanged": bool(flight_record.get("terminalChanged", False)),
+            "landedOnly": landed_only,
         },
     )
     res = FetchResult(ok=True, observation=obs)
     if deduplicator:
         deduplicator.put(query, now, res)
+    if polling_tracker:
+        polling_tracker.record(query, obs)
     return res
 
 

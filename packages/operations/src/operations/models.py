@@ -108,11 +108,11 @@ class ArrivalObservation:
     service_number: str
     service_date: str
     destination: str
-    scheduled_at: datetime
+    scheduled_at: datetime | None
     estimated_at: datetime | None
     actual_at: datetime | None
     status: ArrivalStatus
-    observed_at: datetime
+    observed_at: datetime | None
     received_at: datetime
     sequence: int | None = None
     terminal_or_platform: str | None = None
@@ -140,6 +140,7 @@ class FetchResult:
     observation: ArrivalObservation | None = None
     fault: TypedFault | None = None
     deduplicated: bool = False
+    skipped_completed: bool = False
 
 
 @dataclass(frozen=True)
@@ -162,6 +163,7 @@ class FreshnessPolicy:
     slack_min: int = 10
     exit_buffer_min: int = 10
     marginal_confirmations_required: int = 2
+    marginal_band_min: int = 5
     max_wait_threshold_min: int = 30
 
 
@@ -170,9 +172,9 @@ class UncertaintyWindow:
     eta: datetime | None
     earliest: datetime | None
     latest: datetime | None
-    uncertainty_min: float
-    age_min: float
-    reliability: str  # HIGH | MEDIUM | LOW | STALE
+    uncertainty_min: float | None
+    age_min: float | None
+    reliability: str  # HIGH | MEDIUM | LOW | STALE | UNKNOWN
     is_heuristic: bool = True
 
 
@@ -192,7 +194,7 @@ class NormalizedEvent:
     wedding_id: str
     event_type: str  # ARRIVAL_UPDATED | ARRIVAL_EXCEPTION | FEED_CONFLICT
     source: str
-    observed_at: datetime
+    observed_at: datetime | None
     received_at: datetime
     is_mock: bool
     payload: dict[str, Any]
@@ -256,6 +258,8 @@ class Run:
     resolved_no_show_group_ids: tuple[str, ...] = ()
     issue_reported: str | None = None
     coordinator_ack_required: bool = False
+    handoff_note: str | None = None
+    onboard_groups_at_issue: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -289,6 +293,7 @@ class DriverCommand:
     group_id: str | None = None
     meeting_point: str | None = None
     issue_reason: str | None = None
+    handoff_note: str | None = None
 
 
 @dataclass(frozen=True)
@@ -298,6 +303,7 @@ class TransitionPatch:
     run: Run
     changed_group_states: dict[str, ReadinessState]
     requires_coordinator_ack: bool = False
+    documented_handoff: dict[str, Any] | None = None
     idempotent_replay: bool = False
 
 
@@ -325,6 +331,7 @@ class DriverProjection:
     groups: tuple[dict[str, Any], ...]
     next_legal_action: str | None
     last_sync_at: datetime | None
+    coordinator_ack_required: bool = False
     is_mock: bool = False
 
 

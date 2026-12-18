@@ -27,6 +27,7 @@ def _command_fingerprint(command: DriverCommand) -> str:
         "group_id": command.group_id,
         "meeting_point": command.meeting_point,
         "issue_reason": command.issue_reason,
+        "handoff_note": command.handoff_note,
     }
     raw = json.dumps(payload, sort_keys=True)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
@@ -47,7 +48,10 @@ def transition(
             message="Actor does not belong to this wedding.",
         )
 
-    if actor.role != "DRIVER":
+    action = command.action.upper()
+    if actor.role == "COORDINATOR" and action == "ACKNOWLEDGE_ISSUE":
+        pass
+    elif actor.role != "DRIVER":
         return TransitionRejection(
             status_code=403,
             code="FORBIDDEN_ROLE",
@@ -62,7 +66,7 @@ def transition(
             message="Run not found.",
         )
 
-    if run.driver_id != actor.actor_id:
+    if actor.role == "DRIVER" and run.driver_id != actor.actor_id:
         return TransitionRejection(
             status_code=403,
             code="FORBIDDEN_DRIVER",
@@ -96,6 +100,7 @@ def transition(
     changed_groups: dict[str, ReadinessState] = {}
     new_run: Run
     requires_ack = False
+    documented_handoff: dict[str, Any] | None = None
 
     if action == "CONFIRM":
         if run.state != RunState.ASSIGNED:
@@ -196,8 +201,14 @@ def transition(
         unresolved = set(run.group_ids) - set(run.boarded_group_ids) - set(
             run.resolved_no_show_group_ids
         )
+        if unresolved and len(run.group_ids) > 1:
+            return TransitionRejection(
+                status_code=422,
+                code="UNRESOLVED_GROUPS",
+                message="Pooled trips require per-group boarding or no-show resolution.",
+                current_revision=snapshot.revision,
+            )
         if unresolved:
-            # Board all remaining groups in one explicit pickup action
             boarded = tuple(dict.fromkeys((*run.boarded_group_ids, *sorted(unresolved))))
             for gid in unresolved:
                 changed_groups[gid] = ReadinessState.PICKED_UP
@@ -213,6 +224,13 @@ def transition(
     elif action == "COMPLETE":
         if run.state != RunState.PICKED_UP:
             return _invalid_state(run, action, snapshot.revision)
+        if run.issue_reported is not None and run.coordinator_ack_required:
+            return TransitionRejection(
+                status_code=422,
+                code="COORDINATOR_ACK_REQUIRED",
+                message="Coordinator acknowledgment and documented handoff are required before closing.",
+                current_revision=snapshot.revision,
+            )
         unresolved = set(run.group_ids) - set(run.boarded_group_ids) - set(
             run.resolved_no_show_group_ids
         )
@@ -239,13 +257,48 @@ def transition(
                 message="An issue reason is required.",
                 current_revision=snapshot.revision,
             )
+        handoff_text = (command.handoff_note or command.issue_reason).strip()
+        # Preserve onboard passengers explicitly; never silently move onboard groups
+        onboard = run.boarded_group_ids
+        documented_handoff = {
+            "runId": run.run_id,
+            "state": run.state.value,
+            "issueReason": command.issue_reason.strip(),
+            "handoffNote": handoff_text,
+            "onboardGroupIds": onboard,
+            "coordinatorAckRequired": True,
+        }
         new_run = replace(
             run,
             issue_reported=command.issue_reason.strip(),
             coordinator_ack_required=True,
+            handoff_note=handoff_text,
+            onboard_groups_at_issue=onboard,
             version=run.version + 1,
         )
         requires_ack = True
+
+    elif action == "ACKNOWLEDGE_ISSUE":
+        if actor.role != "COORDINATOR":
+            return TransitionRejection(
+                status_code=403,
+                code="FORBIDDEN_ROLE",
+                message="Only coordinators can acknowledge issues and handoffs.",
+                current_revision=snapshot.revision,
+            )
+        handoff_text = (command.handoff_note or run.handoff_note or "Acknowledged by coordinator").strip()
+        documented_handoff = {
+            "runId": run.run_id,
+            "handoffNote": handoff_text,
+            "onboardGroupIds": run.onboard_groups_at_issue,
+            "coordinatorAckRequired": False,
+        }
+        new_run = replace(
+            run,
+            coordinator_ack_required=False,
+            handoff_note=handoff_text,
+            version=run.version + 1,
+        )
 
     else:
         return TransitionRejection(
@@ -261,6 +314,7 @@ def transition(
         run=new_run,
         changed_group_states=changed_groups,
         requires_coordinator_ack=requires_ack,
+        documented_handoff=documented_handoff,
     )
     if idempotency_store is not None:
         idempotency_store[command.idempotency_key] = (fingerprint, patch)

@@ -98,6 +98,14 @@ def project(
                 }
             )
 
+        next_action = _NEXT_ACTION_MAP.get(run.state)
+        if run.state == RunState.ARRIVED and len(run.group_ids) > 1:
+            unresolved = set(run.group_ids) - set(run.boarded_group_ids) - set(
+                run.resolved_no_show_group_ids
+            )
+            if unresolved:
+                next_action = "BOARD_GROUP"
+
         return DriverProjection(
             wedding_id=snapshot.wedding_id,
             revision=snapshot.revision,
@@ -109,8 +117,9 @@ def project(
             total_people=total_people,
             total_bags=total_bags,
             groups=tuple(group_cards),
-            next_legal_action=_NEXT_ACTION_MAP.get(run.state),
+            next_legal_action=next_action,
             last_sync_at=snapshot.last_sync_at,
+            coordinator_ack_required=run.coordinator_ack_required,
             is_mock=snapshot.is_mock,
         )
 
@@ -179,8 +188,10 @@ def message(committed_diff: dict[str, Any], recipient: ActorContext) -> Recipien
     wedding_id = str(committed_diff.get("weddingId", recipient.wedding_id))
     reassigned_from = committed_diff.get("supersededForRecipientIds", ())
 
-    suppressed = recipient.actor_id in reassigned_from or (
-        recipient.group_id is not None and recipient.group_id in reassigned_from
+    suppressed = (
+        recipient.actor_id in reassigned_from
+        or (recipient.group_id is not None and recipient.group_id in reassigned_from)
+        or bool(committed_diff.get("staleInstruction", False))
     )
 
     if recipient.role == "GUEST":
@@ -188,10 +199,12 @@ def message(committed_diff: dict[str, Any], recipient: ActorContext) -> Recipien
         msg_key = str(group_payload.get("messageKey", "guest.status.wait_indoors"))
         safe_payload = {
             "groupId": recipient.group_id,
-            "meetingPoint": group_payload.get("meetingPoint"),
-            "vehicleLabel": group_payload.get("vehicleLabel"),
-            "registration": group_payload.get("registration"),
-            "approachInstruction": bool(group_payload.get("approachInstruction", False)),
+            "meetingPoint": None if suppressed else group_payload.get("meetingPoint"),
+            "vehicleLabel": None if suppressed else group_payload.get("vehicleLabel"),
+            "registration": None if suppressed else group_payload.get("registration"),
+            "approachInstruction": False
+            if suppressed
+            else bool(group_payload.get("approachInstruction", False)),
         }
     else:
         driver_payload = committed_diff.get("driverUpdates", {}).get(recipient.actor_id, {})

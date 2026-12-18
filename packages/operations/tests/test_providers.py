@@ -15,6 +15,7 @@ from operations import (
     HttpTimeoutError,
     MockHttpClient,
     Mode,
+    PollingTracker,
     QueryDeduplicator,
     RetryPolicy,
     fetch_flight,
@@ -176,3 +177,137 @@ def test_query_deduplicator_caches_shared_service():
     r2 = fetch_flight(_flight_query(), client, deduplicator=dedup, clock=clock)
     assert r1.ok is True and r1.deduplicated is False
     assert r2.ok is True and r2.deduplicated is True
+
+    # Codeshare marketing alias deduplicates to the same operating flight
+    codeshare_query = ArrivalQuery(
+        wedding_id="101",
+        arrival_id="F1",
+        mode=Mode.FLIGHT,
+        service_number="LH-5102",
+        service_date="2026-12-19",
+        destination="DEL",
+    )
+    r3 = fetch_flight(codeshare_query, client, deduplicator=dedup, clock=clock)
+    assert r3.ok is True and r3.deduplicated is True
+    assert r3.observation is not None and r3.observation.operating_service == "AI-801"
+
+
+def test_repeated_station_names_and_stop_polling_completed():
+    clock = FrozenClock(datetime(2026, 12, 19, 4, 45, tzinfo=IST))
+    repeated_payload = {
+        "source": "MOCK_TRAIN_API",
+        "isMock": True,
+        "trainNumber": "12301",
+        "originServiceDate": "2026-12-18",
+        "observedAt": "2026-12-19T04:45:00+05:30",
+        "stops": [
+            {
+                "stationCode": "NDLS",
+                "stopSequence": 1,
+                "scheduledAt": "2026-12-19T04:00:00+05:30",
+                "estimatedAt": "2026-12-19T04:05:00+05:30",
+                "status": "ARRIVED",
+            },
+            {
+                "stationCode": "NDLS",
+                "stopSequence": 5,
+                "scheduledAt": "2026-12-19T05:00:00+05:30",
+                "estimatedAt": "2026-12-19T05:10:00+05:30",
+                "actualAt": "2026-12-19T05:10:00+05:30",
+                "status": "ARRIVED",
+                "platform": "Gate 2",
+            },
+        ],
+    }
+
+    # Ambiguous repeated station without stop_sequence -> NO_RESULT
+    ambiguous = ArrivalQuery(
+        wedding_id="101",
+        arrival_id="T1",
+        mode=Mode.TRAIN,
+        service_number="12301",
+        service_date="2026-12-18",
+        destination="NDLS",
+    )
+    res_amb = fetch_train(
+        ambiguous, MockHttpClient([HttpResponse(200, repeated_payload)]), clock=clock
+    )
+    assert res_amb.ok is False and res_amb.fault is not None
+    assert res_amb.fault.kind == FaultKind.NO_RESULT
+
+    # Disambiguated by stop_sequence=5 + stops polling once ARRIVED with actualAt
+    tracker = PollingTracker()
+    specific = ArrivalQuery(
+        wedding_id="101",
+        arrival_id="T1",
+        mode=Mode.TRAIN,
+        service_number="12301",
+        service_date="2026-12-18",
+        destination="NDLS",
+        stop_sequence=5,
+    )
+    client = MockHttpClient([HttpResponse(200, repeated_payload)])
+    r_first = fetch_train(specific, client, polling_tracker=tracker, clock=clock)
+    assert r_first.ok is True and r_first.skipped_completed is False
+    r_second = fetch_train(specific, client, polling_tracker=tracker, clock=clock)
+    assert r_second.ok is True and r_second.skipped_completed is True
+
+
+def test_flight_landed_does_not_mark_baggage_ready_and_missing_timestamps_stay_none():
+    clock = FrozenClock(datetime(2026, 12, 19, 6, 0, tzinfo=IST))
+    tracker = PollingTracker()
+    landed_payload = {
+        "source": "MOCK_FLIGHT_API",
+        "isMock": True,
+        "operatingService": "AI-801",
+        "serviceDate": "2026-12-19",
+        "destination": "DEL",
+        "terminal": "T3",
+        "status": "LANDED",
+        "actualAt": "2026-12-19T05:55:00+05:30",
+        # observedAt and estimatedAt omitted -> must remain None, not substituted
+    }
+    client = MockHttpClient(
+        [
+            HttpResponse(200, landed_payload),
+            HttpResponse(404, {"error": "not found"}),
+        ]
+    )
+    r1 = fetch_flight(_flight_query(), client, polling_tracker=tracker, clock=clock)
+    assert r1.ok is True and r1.observation is not None
+    assert r1.observation.status == ArrivalStatus.ARRIVED
+    assert r1.observation.baggage_ready is False
+    assert r1.observation.raw_provenance["landedOnly"] is True
+    assert r1.observation.observed_at is None
+    assert r1.observation.estimated_at is None
+    # Because baggage is not ready, flight polling is NOT stopped
+    r2 = fetch_flight(_flight_query(), client, polling_tracker=tracker, clock=clock)
+    assert r2.skipped_completed is False
+    assert r2.fault is not None and r2.fault.kind == FaultKind.NO_RESULT
+
+
+def test_independent_circuit_breakers_train_vs_flight():
+    fixture = _load_fixture()
+    clock = FrozenClock(datetime(2026, 12, 19, 4, 45, tzinfo=IST))
+    no_sleep = RetryPolicy(max_attempts=1, base_delay_s=0.0, jitter_s=0.0, sleep_fn=lambda _: None)
+    train_cb = CircuitBreaker(provider="TRAIN_ADAPTER", failure_threshold=1)
+    flight_cb = CircuitBreaker(provider="FLIGHT_ADAPTER", failure_threshold=1)
+
+    fetch_train(
+        _train_query(),
+        MockHttpClient([HttpResponse(503, {"error": "down"})]),
+        retry_policy=no_sleep,
+        circuit_breaker=train_cb,
+        clock=clock,
+    )
+    assert train_cb.is_open(clock.now()) is True
+    assert flight_cb.is_open(clock.now()) is False
+
+    flight_ok = fetch_flight(
+        _flight_query(),
+        MockHttpClient([HttpResponse(200, fixture["redactedFlightSample"])]),
+        retry_policy=no_sleep,
+        circuit_breaker=flight_cb,
+        clock=clock,
+    )
+    assert flight_ok.ok is True
