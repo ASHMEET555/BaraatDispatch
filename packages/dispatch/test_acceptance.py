@@ -5,10 +5,25 @@ from pathlib import Path
 
 import pytest
 
+import acceptance
 from acceptance import CASES, load_case, measure
 from allocation import preview
 
 CLI = Path(__file__).with_name("preview.py")
+
+
+# A zero CLI budget must reach both the warm solver and cold child processes.
+def test_benchmark_uses_cli_budget(monkeypatch, capsys):
+    cold_commands = []
+    monkeypatch.setattr(sys, "argv", ["acceptance.py", "--budget", "0"])
+    monkeypatch.setattr(acceptance.subprocess, "run", lambda command, **kwargs: cold_commands.append(command))
+    acceptance.main()
+    report = json.loads(capsys.readouterr().out)
+    assert report["nodeBudget"] == 0
+    assert len(report["results"]) == 2 * len(CASES)
+    assert all(row["metrics"]["status"] == "TIMEOUT" for row in report["results"])
+    assert len(cold_commands) == 10 * len(CASES)
+    assert all(command[-2:] == ["--budget", "0"] for command in cold_commands)
 
 
 @pytest.mark.parametrize(("case", "unserved"), [

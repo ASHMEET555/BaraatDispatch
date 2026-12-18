@@ -106,7 +106,7 @@ def run_case(case, mode, budget):
     return {"case": case, "mode": mode, "metrics": measure(board, proposal), "proposal": proposal}
 
 
-def benchmark():
+def benchmark(budget):
     """Measure the same five inputs with the same budget for both planners."""
     rows = []
     for case in CASES:
@@ -115,17 +115,18 @@ def benchmark():
             warm, cold = [], []
             for _ in range(10):
                 start = perf_counter()
-                proposal = preview(board, repair=True, greedy=mode == "greedy")
+                proposal = preview(board, repair=True, budget=budget, greedy=mode == "greedy")
                 warm.append((perf_counter() - start) * 1000)
             for _ in range(5):
                 start = perf_counter()
-                subprocess.run([sys.executable, __file__, "--case", case, "--mode", mode],
+                subprocess.run([sys.executable, __file__, "--case", case, "--mode", mode,
+                                "--budget", str(budget)],
                                stdout=subprocess.DEVNULL, check=True)
                 cold.append((perf_counter() - start) * 1000)
             rows.append({"case": case, "mode": mode, "metrics": measure(board, proposal),
                          "warmSolveMs": samples_ms(warm), "coldProcessMs": samples_ms(cold)})
     return {"python": platform.python_version(), "platform": platform.platform(),
-            "nodeBudget": 50_000, "results": rows}
+            "nodeBudget": budget, "results": rows}
 
 
 def main():
@@ -134,7 +135,7 @@ def main():
     parser.add_argument("--mode", choices=("repair", "greedy"), default="repair")
     parser.add_argument("--budget", type=int, default=50_000)
     args = parser.parse_args()
-    result = run_case(args.case, args.mode, args.budget) if args.case else benchmark()
+    result = run_case(args.case, args.mode, args.budget) if args.case else benchmark(args.budget)
     print(json.dumps(result, indent=2))
 
 
