@@ -1,0 +1,180 @@
+/**
+ * PROVISIONAL TYPES — Aligned with Ashmeet A1 (`contracts/v1/wedding-101.json`)
+ * and `plan.md` Section 4/6. Update if `contracts/v1/` adds OpenAPI/JSON schemas.
+ */
+
+export type Locale = "en" | "hi";
+
+export type PeopleRole = "DRIVER" | "GUEST";
+
+export type RunState =
+  | "AVAILABLE"
+  | "ASSIGNED"
+  | "CONFIRMED"
+  | "EN_ROUTE"
+  | "ARRIVED"
+  | "PICKED_UP"
+  | "COMPLETED"
+  | "UNAVAILABLE";
+
+export type ReadinessState =
+  | "EXPECTED_ARRIVAL"
+  | "ARRIVED_AT_STATION"
+  | "WAITING_INDOORS"
+  | "READY_FOR_PICKUP"
+  | "VEHICLE_AT_MEETING_POINT"
+  | "PICKED_UP";
+
+export type DriverAction =
+  | "CONFIRM"
+  | "START_JOURNEY"
+  | "ARRIVE"
+  | "BOARD_GROUP"
+  | "MARK_NO_SHOW"
+  | "PICK_UP"
+  | "COMPLETE"
+  | "REPORT_ISSUE";
+
+export type MockScenario =
+  | "normal"
+  | "driver_arrived"
+  | "offline"
+  | "stale_409"
+  | "expired_401"
+  | "forbidden_403"
+  | "manual_override";
+
+export interface ScopedSession {
+  token: string;
+  weddingId: string;
+  role: PeopleRole;
+  actorId: string;
+  groupId?: string;
+  expiresAt: string;
+  isMock: boolean;
+}
+
+export interface RunActionRequest {
+  action: DriverAction;
+  runVersion: number;
+  expectedRevision: number;
+  idempotencyKey: string;
+  groupId?: string;
+  meetingPoint?: string;
+  issueReason?: string;
+  handoffNote?: string;
+}
+
+export interface ReadinessRequest {
+  status: "READY" | "NEEDS_ASSISTANCE";
+  expectedRevision: number;
+  idempotencyKey: string;
+}
+
+export interface InboxEntry {
+  logicalMessageId: string;
+  revision: number;
+  changeKind: string;
+  messageKey: string;
+  createdAt: string;
+  suppressed?: boolean;
+  meetingPoint?: string | null;
+  vehicleLabel?: string | null;
+  registration?: string | null;
+  approachInstruction?: boolean;
+}
+
+export interface InboxResponse {
+  items: InboxEntry[];
+  nextCursor: string | null;
+  isMock: boolean;
+}
+
+export interface DriverGroupSummary {
+  groupId: string;
+  familyName: string;
+  people: number;
+  bags: number;
+  assistanceNeeds: boolean;
+  meetingPoint: string;
+  boarded: boolean;
+  noShow: boolean;
+}
+
+export interface DriverView {
+  weddingId: string;
+  revision: number;
+  runId: string | null;
+  runVersion: number | null;
+  cabLabel?: string | null;
+  origin?: string | null;
+  destination?: string | null;
+  state: RunState | null;
+  rosterLocked: boolean;
+  meetingPoint: string | null;
+  departure: string | null;
+  totalPeople: number;
+  totalBags: number;
+  groups: DriverGroupSummary[];
+  nextLegalAction: DriverAction | null;
+  lastSyncAt: string | null;
+  coordinatorAckRequired?: boolean;
+  issueReported?: string | null;
+  handoffNote?: string | null;
+  staleFeed?: boolean;
+  isMock: boolean;
+}
+
+export interface GuestView {
+  weddingId: string;
+  revision: number;
+  groupId: string;
+  familyName: string;
+  readinessState: ReadinessState;
+  assistanceRequested: boolean;
+  approachInstruction: boolean;
+  meetingPoint: string | null;
+  vehicleLabel: string | null;
+  registration: string | null;
+  driverName: string | null;
+  etaMinutes: number | null;
+  staleFeed: boolean;
+  coordinatorContact: string;
+  lastSyncAt: string | null;
+  messageKey: string;
+  inbox: InboxEntry[];
+  isMock: boolean;
+}
+
+export interface ManualOverrideInfo {
+  reason: string;
+  expiresAt: string;
+  estimatedAt: string | null;
+}
+
+export interface ArrivalHealthItem {
+  arrivalId: string;
+  mode: "TRAIN" | "FLIGHT";
+  source: string;
+  serviceNumber: string;
+  status: string;
+  reliability: "HIGH" | "MEDIUM" | "LOW" | "STALE" | "UNKNOWN";
+  ageMinutes: number | null;
+  etaIso: string | null;
+  earliestIso: string | null;
+  latestIso: string | null;
+  isHeuristic: boolean;
+  manualOverride?: ManualOverrideInfo | null;
+  healthy: boolean;
+  errorMessage?: string | null;
+  isMock: boolean;
+}
+
+export interface PeopleErrorShape {
+  statusCode: number;
+  code: string;
+  message: string;
+  retryable: boolean;
+  currentRevision?: number;
+  traceId?: string;
+}
