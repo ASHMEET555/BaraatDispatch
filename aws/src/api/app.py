@@ -1,0 +1,301 @@
+"""C2 API Gateway HTTP API handler: Coordinator reads, scoped session exchange, and people reads."""
+
+import base64
+import hashlib
+import hmac
+import json
+import os
+import time
+from decimal import Decimal
+from typing import Any
+
+import boto3
+from boto3.dynamodb.conditions import Key
+from botocore.exceptions import ClientError
+
+_dynamodb = boto3.resource("dynamodb")
+_ssm = boto3.client("ssm")
+
+_SIGNING_SECRET_CACHE: str | None = None
+
+
+class _DecimalEncoder(json.JSONEncoder):
+    def default(self, o: Any) -> Any:
+        if isinstance(o, Decimal):
+            return int(o) if o % 1 == 0 else float(o)
+        return super().default(o)
+
+
+def _resp(status: int, body: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "statusCode": status,
+        "headers": {
+            "Content-Type": "application/json",
+            "Cache-Control": "no-store",
+        },
+        "body": json.dumps(body, cls=_DecimalEncoder),
+    }
+
+
+def _err(status: int, code: str, message: str, trace_id: str, retryable: bool = False) -> dict[str, Any]:
+    return _resp(
+        status,
+        {
+            "code": code,
+            "message": message,
+            "traceId": trace_id,
+            "retryable": retryable,
+        },
+    )
+
+
+def _get_signing_secret() -> str:
+    global _SIGNING_SECRET_CACHE
+    if _SIGNING_SECRET_CACHE:
+        return _SIGNING_SECRET_CACHE
+    param_name = os.environ["SESSION_SECRET_PARAM"]
+    res = _ssm.get_parameter(Name=param_name, WithDecryption=True)
+    _SIGNING_SECRET_CACHE = res["Parameter"]["Value"]
+    return _SIGNING_SECRET_CACHE
+
+
+def _sign_session(payload: dict[str, Any]) -> str:
+    raw = json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
+    b64 = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    sig = hmac.new(_get_signing_secret().encode("utf-8"), b64.encode("ascii"), hashlib.sha256).hexdigest()
+    return f"{b64}.{sig}"
+
+
+def _verify_session(auth_header: str) -> dict[str, Any] | None:
+    if not auth_header.startswith("Bearer "):
+        return None
+    token = auth_header[7:].strip()
+    if "." not in token:
+        return None
+    b64, sig = token.split(".", 1)
+    expected = hmac.new(_get_signing_secret().encode("utf-8"), b64.encode("ascii"), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, expected):
+        return None
+    padded = b64 + "=" * (-len(b64) % 4)
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+    except Exception:
+        return None
+    if payload.get("exp", 0) < int(time.time()):
+        return None
+    return payload
+
+
+def _load_wedding_items(table: Any, wedding_id: str) -> list[dict[str, Any]]:
+    pk = f"WED#{wedding_id}"
+    items: list[dict[str, Any]] = []
+    kwargs: dict[str, Any] = {
+        "KeyConditionExpression": Key("PK").eq(pk),
+        "ConsistentRead": True,
+    }
+    while True:
+        res = table.query(**kwargs)
+        items.extend(res.get("Items", []))
+        if "LastEvaluatedKey" not in res:
+            break
+        kwargs["ExclusiveStartKey"] = res["LastEvaluatedKey"]
+    return items
+
+
+def _handle_get_board(table: Any, wedding_id: str, trace_id: str) -> dict[str, Any]:
+    items = _load_wedding_items(table, wedding_id)
+    if not items:
+        return _err(404, "WEDDING_NOT_FOUND", "Wedding not found", trace_id)
+
+    meta: dict[str, Any] = {}
+    plan: dict[str, Any] = {}
+    groups, cabs, runs, arrivals = [], [], [], []
+
+    for item in items:
+        sk = item.get("SK", "")
+        if sk == "META":
+            meta = item
+        elif sk == "PLAN":
+            plan = item
+        elif sk.startswith("GROUP#"):
+            groups.append(item)
+        elif sk.startswith("CAB#"):
+            cabs.append(item)
+        elif sk.startswith("RUN#"):
+            runs.append(item)
+        elif sk.startswith("ARRIVAL#"):
+            arrivals.append(item)
+
+    return _resp(
+        200,
+        {
+            "weddingId": wedding_id,
+            "revision": plan.get("revision", meta.get("revision", 0)),
+            "timezone": meta.get("timezone", "Asia/Kolkata"),
+            "clock": meta.get("clock"),
+            "groups": groups,
+            "cabs": cabs,
+            "runs": runs,
+            "arrivals": arrivals,
+            "feedHealth": meta.get("feedHealth", {"train": "STUB", "flight": "STUB"}),
+            "exceptions": plan.get("exceptions", []),
+            "pendingRepair": plan.get("pendingRepair", False),
+        },
+    )
+
+
+def _handle_get_decisions(table: Any, wedding_id: str, trace_id: str) -> dict[str, Any]:
+    res = table.query(
+        KeyConditionExpression=Key("PK").eq(f"WED#{wedding_id}") & Key("SK").begins_with("DECISION#"),
+        ConsistentRead=True,
+        ScanIndexForward=False,
+        Limit=25,
+    )
+    return _resp(200, {"weddingId": wedding_id, "decisions": res.get("Items", [])})
+
+
+def _handle_session_exchange(table: Any, body: dict[str, Any], trace_id: str) -> dict[str, Any]:
+    invite_token = (body.get("token") or "").strip()
+    if not invite_token:
+        return _err(400, "MISSING_TOKEN", "Invitation token is required", trace_id)
+
+    token_hash = hashlib.sha256(invite_token.encode("utf-8")).hexdigest()
+    res = table.get_item(Key={"PK": f"INVITE#{token_hash}", "SK": "META"}, ConsistentRead=True)
+    invite = res.get("Item")
+    if not invite or invite.get("revoked"):
+        return _err(401, "INVALID_INVITE", "Invalid or revoked invitation token", trace_id)
+    if invite.get("ttl", 0) and int(invite["ttl"]) < int(time.time()):
+        return _err(401, "EXPIRED_INVITE", "Invitation token has expired", trace_id)
+
+    exp = int(time.time()) + 12 * 3600
+    session_payload = {
+        "weddingId": invite["weddingId"],
+        "role": invite["role"],
+        "actorId": invite["actorId"],
+        "exp": exp,
+    }
+    return _resp(
+        200,
+        {
+            "sessionToken": _sign_session(session_payload),
+            "role": invite["role"],
+            "actorId": invite["actorId"],
+            "weddingId": invite["weddingId"],
+            "expiresAt": exp,
+        },
+    )
+
+
+def _handle_me_pickup(table: Any, session: dict[str, Any], trace_id: str) -> dict[str, Any]:
+    wedding_id = session["weddingId"]
+    role = session["role"]
+    actor_id = session["actorId"]
+    items = _load_wedding_items(table, wedding_id)
+
+    plan = next((i for i in items if i.get("SK") == "PLAN"), {})
+    runs = [i for i in items if i.get("SK", "").startswith("RUN#")]
+
+    if role == "driver":
+        my_runs = [r for r in runs if r.get("driverId") == actor_id]
+        return _resp(
+            200,
+            {
+                "role": "driver",
+                "actorId": actor_id,
+                "weddingId": wedding_id,
+                "revision": plan.get("revision", 0),
+                "runs": my_runs,
+            },
+        )
+
+    if role == "guest":
+        my_group = next((i for i in items if i.get("SK") == f"GROUP#{actor_id}"), None)
+        my_run = next((r for r in runs if actor_id in r.get("groupIds", [])), None)
+        return _resp(
+            200,
+            {
+                "role": "guest",
+                "actorId": actor_id,
+                "weddingId": wedding_id,
+                "revision": plan.get("revision", 0),
+                "group": my_group,
+                "run": my_run,
+            },
+        )
+
+    return _err(403, "FORBIDDEN_ROLE", "Unsupported session role", trace_id)
+
+
+def _handle_me_inbox(table: Any, session: dict[str, Any]) -> dict[str, Any]:
+    wedding_id = session["weddingId"]
+    actor_id = session["actorId"]
+    res = table.query(
+        KeyConditionExpression=Key("PK").eq(f"WED#{wedding_id}") & Key("SK").begins_with(f"INBOX#{actor_id}#"),
+        ConsistentRead=True,
+        ScanIndexForward=False,
+        Limit=20,
+    )
+    return _resp(200, {"actorId": actor_id, "messages": res.get("Items", [])})
+
+
+def lambda_handler(event: dict[str, Any], context: object) -> dict[str, Any]:
+    trace_id = event.get("requestContext", {}).get("requestId", "local")
+    route_key = event.get("routeKey", "")
+    path_params = event.get("pathParameters") or {}
+    headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
+    table = _dynamodb.Table(os.environ["TABLE_NAME"])
+
+    try:
+        body = json.loads(event.get("body") or "{}") if event.get("body") else {}
+    except json.JSONDecodeError:
+        return _err(400, "MALFORMED_JSON", "Request body must be valid JSON", trace_id)
+
+    try:
+        if route_key == "GET /v1/weddings/{id}/board":
+            return _handle_get_board(table, path_params["id"], trace_id)
+
+        if route_key == "GET /v1/weddings/{id}/decisions":
+            return _handle_get_decisions(table, path_params["id"], trace_id)
+
+        if route_key in {
+            "POST /v1/weddings/{id}/imports",
+            "POST /v1/weddings/{id}/events",
+            "POST /v1/weddings/{id}/simulations",
+        }:
+            return _resp(
+                202,
+                {
+                    "stub": True,
+                    "status": "ACCEPTED_STUB",
+                    "route": route_key,
+                    "weddingId": path_params.get("id"),
+                    "traceId": trace_id,
+                },
+            )
+
+        if route_key == "POST /v1/sessions/exchange":
+            return _handle_session_exchange(table, body, trace_id)
+
+        if route_key.startswith("GET /v1/me/") or route_key.startswith("POST /v1/me/"):
+            session = _verify_session(headers.get("authorization", ""))
+            if not session:
+                return _err(401, "UNAUTHORIZED", "Valid scoped session token required", trace_id)
+
+            if route_key == "GET /v1/me/pickup":
+                return _handle_me_pickup(table, session, trace_id)
+            if route_key == "GET /v1/me/inbox":
+                return _handle_me_inbox(table, session)
+            return _resp(
+                202,
+                {
+                    "stub": True,
+                    "status": "ACCEPTED_STUB",
+                    "route": route_key,
+                    "actorId": session["actorId"],
+                    "traceId": trace_id,
+                },
+            )
+
+        return _err(404, "ROUTE_NOT_FOUND", f"Unsupported route: {route_key}", trace_id)
+    except ClientError as exc:
+        return _err(503, "AWS_BACKEND_ERROR", exc.response["Error"]["Code"], trace_id, retryable=True)

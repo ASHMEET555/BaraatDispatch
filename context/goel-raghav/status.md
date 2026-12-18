@@ -1,22 +1,22 @@
 # Status
 
 - Owner: goel-raghav (`Raghav-Code-dt`)
-- Current task ID: C1
+- Current task ID: C2
 - Status: VERIFIED
-- Updated IST / branch / base SHA / tested SHA / contract version: 2026-12-18 19:00 IST / dev/goel-raghav / 6393912 / 6393912 (working tree) / v1 (pending A1)
+- Updated IST / branch / base SHA / tested SHA / contract version: 2026-12-18 19:15 IST / dev/goel-raghav / bce369c / working tree / v1 (`contracts/v1/wedding-101.json`)
 - Completed work and observable behavior:
-  - Renamed `context/c-type/` to `context/goel-raghav/` and updated `.github/CODEOWNERS` and `AGENTS.md`.
-  - Verified AWS Builders account (`ap-southeast-2`, Lambda ConcurrentExecutions=400, Unzipped=250 MB, Zipped=50 MB).
-  - Authored SAM baseline (`aws/template.yaml`, `aws/samconfig.toml`, `aws/src/health/app.py`) with HTTP API v2, Cognito User Pool/Client, on-demand DynamoDB (`PK`/`SK` + Streams + TTL), 7-day log retention, and optional `$10/mo` Budget alert.
-  - Built with `sam build --use-container`, deployed stack `baraat-dispatch-staging` to `ap-southeast-2`, and smoke-tested `GET /v1/health` returning `200` with `tableStatus: ACTIVE`.
+  - Merged `origin/main` (`A1` contracts & web shell) into `dev/goel-raghav`.
+  - Implemented `ApiFunction` (`aws/src/api/app.py`) and wired all `/v1/*` routes in `aws/template.yaml` with Cognito JWT authorizer on coordinator routes and HMAC-SHA256 scoped session auth on `/v1/me/*`.
+  - Provisioned SSM Parameter Store `SecureString` secrets (`/baraat-dispatch/staging/session-signing-secret`, `train-api-key`, `flight-api-key`) and seeded `WED#101` from `contracts/v1/wedding-101.json` via `aws/scripts/seed_demo.py`.
+  - Verified live staging endpoints: unauthenticated board returns `401`, guest `G2` session exchange + `/v1/me/pickup` returns `Mehta` / `R1`, and Cognito JWT `GET /v1/weddings/101/board` returns `wid=101, rev=1, groups=4, cabs=3, runs=3`.
 - Files changed / commands run / pass-fail counts / evidence path:
-  - Changed: `.github/CODEOWNERS`, `AGENTS.md`, `context/goel-raghav/*`, `aws/template.yaml`, `aws/samconfig.toml`, `aws/src/health/app.py`, `aws/src/health/requirements.txt`, `docs/cloud/c1-baseline.md`
-  - Commands: `sam validate --region ap-southeast-2` (pass), `sam build --use-container` (pass), `sam deploy --no-confirm-changeset --no-fail-on-empty-changeset` (pass), `Invoke-RestMethod .../staging/v1/health` (200 OK, `tableStatus: ACTIVE`)
-  - Evidence: `docs/cloud/c1-baseline.md` and `context/goel-raghav/handoff.md`
+  - Changed: `aws/template.yaml`, `aws/src/api/app.py`, `aws/src/api/requirements.txt`, `aws/scripts/seed_demo.py`, `context/goel-raghav/status.md`, `context/goel-raghav/handoff.md`
+  - Commands: `sam validate --region ap-southeast-2` (pass), `sam build --use-container` (pass), `sam deploy --no-confirm-changeset` (pass), `seed_demo.py` (14 items seeded), live auth smoke tests (3/3 passed)
+  - Evidence: `context/goel-raghav/handoff.md`
 - Environment (fixture, local, AWS staging or live provider): AWS staging (`ap-southeast-2`)
-- Pending work: Ready for `C2` (API Gateway `/v1` routes, authorizer wiring, DynamoDB seeding for `WED#101`, and secret injection).
+- Pending work: Ready for `C3` (versioned atomic writes, event receipts, transactional outbox, and solver packaging/stub).
 - Dependencies or decisions / owner / fallback:
-  - `contracts/v1/` OpenAPI/JSON schemas and G1 fixture (`ASHMEET555`, A1) — using `stub: true` health endpoint as fallback.
-  - Provider API credentials (`IrrelevantGuy69`, R1/R2) — not yet needed for C1.
+  - `packages/dispatch` solver (`ASHMEET555`, A2/A3) and `packages/operations` (`IrrelevantGuy69`, R2) — `POST` mutations currently return `202 ACCEPTED_STUB`.
+  - Live train/flight API keys (`IrrelevantGuy69`) — SSM placeholders set (`MOCK_*_UNSET`).
 - Blockers: None
-- Next action / integration check / known limits: Commit & push C1 to `dev/goel-raghav` (or open PR), then start `C2`.
+- Next action / integration check / known limits: Commit & push C2, then begin `C3` atomic writes and outbox.

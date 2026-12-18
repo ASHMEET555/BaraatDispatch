@@ -165,6 +165,109 @@ Resources:
             Path: /v1/health
             Method: GET
 
+  ApiFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/baraat-dispatch-api-${StageName}
+      RetentionInDays: 7
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: ApiFunctionLogGroup
+    Properties:
+      FunctionName: !Sub baraat-dispatch-api-${StageName}
+      CodeUri: src/api/
+      Handler: app.lambda_handler
+      Description: C2 API Gateway handlers for coordinator and scoped people routes
+      Environment:
+        Variables:
+          SESSION_SECRET_PARAM: !Sub /baraat-dispatch/${StageName}/session-signing-secret
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+              Resource: !GetAtt DispatchTable.Arn
+            - Effect: Allow
+              Action:
+                - ssm:GetParameter
+                - ssm:GetParametersByPath
+              Resource: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/baraat-dispatch/${StageName}/*
+      Events:
+        GetBoard:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref DispatchHttpApi
+            Path: /v1/weddings/{id}/board
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        PostImports:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref DispatchHttpApi
+            Path: /v1/weddings/{id}/imports
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        PostEvents:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref DispatchHttpApi
+            Path: /v1/weddings/{id}/events
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        GetDecisions:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref DispatchHttpApi
+            Path: /v1/weddings/{id}/decisions
+            Method: GET
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        PostSimulations:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref DispatchHttpApi
+            Path: /v1/weddings/{id}/simulations
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        PostSessionExchange:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref DispatchHttpApi
+            Path: /v1/sessions/exchange
+            Method: POST
+        GetMePickup:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref DispatchHttpApi
+            Path: /v1/me/pickup
+            Method: GET
+        PostMeRunAction:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref DispatchHttpApi
+            Path: /v1/me/runs/{id}/actions
+            Method: POST
+        PostMeReadiness:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref DispatchHttpApi
+            Path: /v1/me/readiness
+            Method: POST
+        GetMeInbox:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref DispatchHttpApi
+            Path: /v1/me/inbox
+            Method: GET
+
   # ---------------------------------------------------------------------------
   # Cost Control: Optional $10/month AWS Budget Alert
   # ---------------------------------------------------------------------------
