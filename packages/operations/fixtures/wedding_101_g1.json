@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "weddingId": "101",
+  "timezone": "Asia/Kolkata",
+  "isMock": true,
+  "source": "MOCK_FIXTURE",
+  "clockStart": "2026-12-19T04:45:00+05:30",
+  "canonicalDelayEvent": {
+    "schemaVersion": 1,
+    "eventId": "demo-101-delay-17",
+    "weddingId": "101",
+    "type": "ARRIVAL_UPDATED",
+    "source": "SIMULATOR",
+    "observedAt": "2026-12-19T04:45:00+05:30",
+    "receivedAt": "2026-12-19T04:45:02+05:30",
+    "isMock": true,
+    "payload": {
+      "arrivalId": "T1",
+      "mode": "TRAIN",
+      "serviceDate": "2026-12-19",
+      "destination": "NDLS",
+      "scheduledAt": "2026-12-19T05:00:00+05:30",
+      "estimatedAt": "2026-12-19T05:45:00+05:30",
+      "status": "DELAYED",
+      "sequence": 17
+    }
+  },
+  "redactedTrainSample": {
+    "source": "MOCK_TRAIN_API",
+    "isMock": true,
+    "trainNumber": "12301",
+    "originServiceDate": "2026-12-18",
+    "overnight": true,
+    "observedAt": "2026-12-19T04:45:00+05:30",
+    "sequence": 17,
+    "stops": [
+      {
+        "stationCode": "NDLS",
+        "stopSequence": 1,
+        "scheduledAt": "2026-12-19T05:00:00+05:30",
+        "estimatedAt": "2026-12-19T05:45:00+05:30",
+        "status": "DELAYED",
+        "platform": "Gate 2"
+      }
+    ]
+  },
+  "redactedFlightSample": {
+    "source": "MOCK_FLIGHT_API",
+    "isMock": true,
+    "operatingService": "AI-801",
+    "codeshareAliases": ["LH-5102"],
+    "serviceDate": "2026-12-19",
+    "destination": "DEL",
+    "terminal": "T3",
+    "terminalChanged": false,
+    "baggageClaimReady": false,
+    "scheduledAt": "2026-12-19T05:30:00+05:30",
+    "estimatedAt": "2026-12-19T05:50:00+05:30",
+    "status": "DELAYED",
+    "observedAt": "2026-12-19T04:45:00+05:30",
+    "sequence": 4
+  }
+}

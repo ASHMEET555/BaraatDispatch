@@ -1,13 +1,21 @@
 # Status
 
 - Owner: Raghav
-- Current task ID: R1
-- Status: Not Started (TODO)
-- Updated IST / branch / base SHA / tested SHA / contract version: Pending
-- Completed work and observable behavior: None
-- Files changed / commands run / pass-fail counts / evidence path: None
-- Environment (fixture, local, AWS staging or live provider): Pending
-- Pending work: See R1 in plan.md.
-- Dependencies or decisions / owner / fallback: Pending assessment
-- Blockers: None recorded
-- Next action / integration check / known limits: Review R1 when authorized to begin.
+- Current task ID: R1, R2
+- Status: VERIFIED (fixture/local)
+- Updated IST / branch / base SHA / tested SHA / contract version: 2026-12-18 18:30 IST / dev/raghav / 39eabc0 / working tree (uncommitted) / v1 (provisional from plan.md)
+- Completed work and observable behavior:
+  - Scaffolded pure-Python `packages/operations/` (`baraat-operations`) with zero AWS SDK dependencies and injectable `HttpClient`, `Clock`, `RetryPolicy`, `CircuitBreaker`, and `QueryDeduplicator`.
+  - Implemented `fetch_train`, `fetch_flight`, `normalize`, `transition`, `project`, and `message` matching `plan.md` Section 4 & Section 6.
+  - Added redacted Wedding 101 / G1 fixtures (`isMock: true`, `source: "MOCK_FIXTURE"` / `"MOCK_TRAIN_API"` / `"MOCK_FLIGHT_API"`) and `docs/product/providers.md`.
+  - Added provisional `web/src/people/types.ts` and EN/HI `web/src/people/i18n.ts`.
+- Files changed / commands run / pass-fail counts / evidence path:
+  - Files: `packages/operations/pyproject.toml`, `packages/operations/src/operations/{__init__,models,providers,normalize,transitions,projections}.py`, `packages/operations/fixtures/wedding_101_g1.json`, `packages/operations/tests/{test_providers,test_normalize,test_transitions_and_projections}.py`, `docs/product/providers.md`, `web/src/people/{types.ts,i18n.ts}`, `context/raghav/{status.md,handoff.md}`
+  - Command: `packages\operations\.venv\Scripts\pytest.exe packages\operations -v`
+  - Result: 13 passed, 0 failed in 0.13s
+- Environment (fixture, local, AWS staging or live provider): fixture / local
+- Dependencies or decisions / owner / fallback:
+  - Ashmeet (`A1`): `contracts/v1/` schemas and `web/` shell/route slots (`DriverPage`, `GuestPage`, `ArrivalHealth`). Fallback: provisional types in `web/src/people/types.ts` and `plan.md` Section 4 examples.
+  - C-Type (`C1`/`C2`): Lambda environment packaging for `baraat-operations`, secret injection (`TRAIN_API_*`, `FLIGHT_API_*`), and `/sessions/exchange` + `/me/*` API endpoints. Fallback: `MockHttpClient` and local fixtures.
+- Blockers: Live provider names/formats/keys not yet injected; `contracts/v1/` and `web/` shell not yet published.
+- Next action / integration check / known limits: Start R3 UI components in `web/src/people/` against local doubles once authorized, and align `web/src/people/types.ts` with `contracts/v1/` when A1 lands.
