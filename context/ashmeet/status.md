@@ -1,9 +1,9 @@
 # Ashmeet status
 
-- Owner / task / state: Ashmeet / A8 / REVIEW
-- Branch / base / contract: a/A8-release-evidence / 55ba454 / v1
-- Completed: Overnight synthetic fixture, five repeatable cases, import and limit checks, T17 greedy comparison, and regression-test comments.
-- Evidence: 97 dispatch tests and 34 operations tests passed. Web build, driver-first replay and duplicate replay passed. See docs/dispatch/a8-acceptance.md.
-- Environment: local fixtures, 50,000-node search budget.
-- Dependencies: CP-SAT, travel-time reuse and deployed planner verification remain open.
-- Next: Teammate review before freeze and shared rehearsal.
+- Owner / task / state: Ashmeet / A9 / REVIEW
+- Branch / base / contract: a/A9-decision-evidence / 84c774c / v1
+- Completed: Structured fixture evidence, accessible coordinator review, write-up, credits, and release evidence matrix.
+- Evidence: 106 dispatch and 37 operations tests passed. Web build, 9 AWS unit tests, 23 people browser tests, and the coordinator keyboard/evidence smoke test passed.
+- Environment: Local fixtures and browser harness.
+- Dependencies: Real AWS proposal integration and deployed three-session evidence.
+- Next: Team reviews one deployment SHA, redacted evidence and video before A10.

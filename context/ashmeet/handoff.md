@@ -52,3 +52,9 @@ The README documents the local rehearsal and planner objective. goel-raghav owns
 The shared G1 fixture is preserved. The second fixture, contracts/v1/wedding-overnight.json, covers 15 families across eight departures. Run python packages/dispatch/acceptance.py --help for the five cases, or run it without arguments for the measured greedy comparison. The T01–T05 and T17 checks are in docs/dispatch/a8-acceptance.md. The raw run is in evidence/a8-dispatch.json.
 
 The allocator now rejects malformed timestamp and boolean fields. With a board clock it also excludes past unlocked departures and preserves locked manifests. The local simulator passed driver-first and duplicate replay checks. No AWS or people modules were edited.
+
+## A9 decision evidence and submission review
+
+Open docs/dispatch/a9-write-up.md for the write-up, credits, and evidence review matrix. In the local coordinator, run the driver-first fixture and expand Review decision evidence. Verify that the stale planner attempt has no resulting revision and Cab 03 appears only on the committed retry. Use the duplicate and timeout cases to verify non-write evidence.
+
+Raghav has merged the R6 audit (PR #16). His harness passes local T16; staging T16 remains a shared check. goel-raghav has C1–C5 merged, with C6/C7 work visible in PR #11. The deployed evidence depends on goel-raghav connecting the real proposal and on agreeing the v1 browser wiring with Raghav. This batch changes only the fixture evidence, coordinator display, and Ashmeet-owned documentation.

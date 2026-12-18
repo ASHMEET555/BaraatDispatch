@@ -28,6 +28,8 @@ The React and Vite coordinator shows the resulting timeline diff and escalation 
 
 The simulator is development-only. It uses an in-memory store and a bounded exact search over fixture departures. The AWS planner still uses a fixture proposal stub for commits, and the coordinator currently starts with the demo transport. Live integration status is tracked in the [team handoffs](context/).
 
+See the [submission write-up and evidence review](docs/dispatch/a9-write-up.md) for decisions, credits and release checks.
+
 ## Owners and structure
 
 | Owner | Paths and responsibilities |
