@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type {
   ArrivalHealthItem,
   DriverView,
@@ -28,17 +28,33 @@ export class PeopleApiError extends Error {
   }
 }
 
+export interface RequestOptions {
+  signal?: AbortSignal;
+}
+
 export interface PeopleTransport {
-  exchangeSession(invitationToken: string): Promise<ScopedSession>;
-  getPickup(session: ScopedSession): Promise<DriverView | GuestView>;
+  exchangeSession(invitationToken: string, options?: RequestOptions): Promise<ScopedSession>;
+  getPickup(session: ScopedSession, options?: RequestOptions): Promise<DriverView | GuestView>;
   postRunAction(
     session: ScopedSession,
     runId: string,
-    body: RunActionRequest
+    body: RunActionRequest,
+    options?: RequestOptions
   ): Promise<DriverView>;
-  postReadiness(session: ScopedSession, body: ReadinessRequest): Promise<GuestView>;
-  getInbox(session: ScopedSession, cursor?: string | null): Promise<InboxResponse>;
-  getArrivalHealth?(session?: ScopedSession): Promise<ArrivalHealthItem[]>;
+  postReadiness(
+    session: ScopedSession,
+    body: ReadinessRequest,
+    options?: RequestOptions
+  ): Promise<GuestView>;
+  getInbox(
+    session: ScopedSession,
+    cursor?: string | null,
+    options?: RequestOptions
+  ): Promise<InboxResponse>;
+  getArrivalHealth?(
+    session?: ScopedSession,
+    options?: RequestOptions
+  ): Promise<ArrivalHealthItem[]>;
 }
 
 /**
@@ -79,6 +95,15 @@ export function createIdempotencyKey(prefix = "ppl"): string {
     return `${prefix}-${crypto.randomUUID()}`;
   }
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export function isAbortError(err: unknown): boolean {
+  return err instanceof DOMException
+    ? err.name === "AbortError"
+    : typeof err === "object" &&
+        err !== null &&
+        "name" in err &&
+        (err as { name: unknown }).name === "AbortError";
 }
 
 async function parseErrorResponse(res: Response): Promise<PeopleApiError> {
@@ -132,52 +157,76 @@ export function createHttpPeopleClient(baseUrl: string): PeopleTransport {
   }
 
   return {
-    exchangeSession(invitationToken: string) {
+    exchangeSession(invitationToken: string, options?: RequestOptions) {
       return request<ScopedSession>("/v1/sessions/exchange", {
         method: "POST",
         body: JSON.stringify({ invitationToken }),
+        signal: options?.signal,
       });
     },
-    getPickup(session: ScopedSession) {
-      return request<DriverView | GuestView>("/v1/me/pickup", { method: "GET" }, session);
+    getPickup(session: ScopedSession, options?: RequestOptions) {
+      return request<DriverView | GuestView>(
+        "/v1/me/pickup",
+        { method: "GET", signal: options?.signal },
+        session
+      );
     },
-    postRunAction(session: ScopedSession, runId: string, body: RunActionRequest) {
+    postRunAction(
+      session: ScopedSession,
+      runId: string,
+      body: RunActionRequest,
+      options?: RequestOptions
+    ) {
       return request<DriverView>(
         `/v1/me/runs/${encodeURIComponent(runId)}/actions`,
         {
           method: "POST",
           headers: { "Idempotency-Key": body.idempotencyKey },
           body: JSON.stringify(body),
+          signal: options?.signal,
         },
         session
       );
     },
-    postReadiness(session: ScopedSession, body: ReadinessRequest) {
+    postReadiness(
+      session: ScopedSession,
+      body: ReadinessRequest,
+      options?: RequestOptions
+    ) {
       return request<GuestView>(
         "/v1/me/readiness",
         {
           method: "POST",
           headers: { "Idempotency-Key": body.idempotencyKey },
           body: JSON.stringify(body),
+          signal: options?.signal,
         },
         session
       );
     },
-    getInbox(session: ScopedSession, cursor?: string | null) {
+    getInbox(session: ScopedSession, cursor?: string | null, options?: RequestOptions) {
       const qs = cursor ? `?cursor=${encodeURIComponent(cursor)}` : "";
-      return request<InboxResponse>(`/v1/me/inbox${qs}`, { method: "GET" }, session);
+      return request<InboxResponse>(
+        `/v1/me/inbox${qs}`,
+        { method: "GET", signal: options?.signal },
+        session
+      );
     },
   };
 }
 
 /**
- * Poll active people screens every 2-5s while visible, backing off when hidden.
+ * Poll active people screens every 2-5s while visible:
+ * - Backs off when document.hidden is true
+ * - Exponentially backs off on repeated failures (callback throws or returns false)
+ * - Cancels in-flight AbortController, timers, and listeners cleanly on unmount
  */
 export function useVisibilityAwarePolling(
-  callback: () => void | Promise<void>,
+  callback: (signal: AbortSignal) => Promise<boolean | void> | boolean | void,
   enabled = true,
   activeMs = 3000,
-  hiddenBackoffMs = 15000
+  hiddenBackoffMs = 15000,
+  maxErrorBackoffMs = 30000
 ): void {
   const savedCallback = useRef(callback);
   savedCallback.current = callback;
@@ -186,30 +235,64 @@ export function useVisibilityAwarePolling(
     if (!enabled || typeof document === "undefined") return;
 
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let activeController: AbortController | null = null;
     let cancelled = false;
+    let consecutiveErrors = 0;
 
-    const scheduleNext = () => {
-      if (cancelled) return;
-      const delay = document.hidden ? hiddenBackoffMs : activeMs;
-      timer = setTimeout(async () => {
-        if (cancelled) return;
-        try {
-          await savedCallback.current();
-        } finally {
-          scheduleNext();
-        }
-      }, delay);
-    };
-
-    const onVisibilityChange = () => {
+    const clearTimer = () => {
       if (timer !== null) {
         clearTimeout(timer);
         timer = null;
       }
-      if (!document.hidden && !cancelled) {
-        void savedCallback.current();
+    };
+
+    const nextDelay = () => {
+      const base = document.hidden ? hiddenBackoffMs : activeMs;
+      if (consecutiveErrors === 0) return base;
+      return Math.min(base * 2 ** consecutiveErrors, maxErrorBackoffMs);
+    };
+
+    const runOnce = async () => {
+      if (cancelled) return;
+      activeController?.abort();
+      const controller = new AbortController();
+      activeController = controller;
+      try {
+        const result = await savedCallback.current(controller.signal);
+        if (result === false) {
+          consecutiveErrors += 1;
+        } else {
+          consecutiveErrors = 0;
+        }
+      } catch (err) {
+        if (!isAbortError(err)) {
+          consecutiveErrors += 1;
+        }
+      } finally {
+        if (activeController === controller) {
+          activeController = null;
+        }
       }
-      scheduleNext();
+    };
+
+    const scheduleNext = () => {
+      if (cancelled) return;
+      clearTimer();
+      timer = setTimeout(async () => {
+        if (cancelled) return;
+        await runOnce();
+        scheduleNext();
+      }, nextDelay());
+    };
+
+    const onVisibilityChange = () => {
+      clearTimer();
+      if (!document.hidden && !cancelled) {
+        consecutiveErrors = 0;
+        void runOnce().finally(scheduleNext);
+      } else {
+        scheduleNext();
+      }
     };
 
     document.addEventListener("visibilitychange", onVisibilityChange);
@@ -217,8 +300,27 @@ export function useVisibilityAwarePolling(
 
     return () => {
       cancelled = true;
-      if (timer !== null) clearTimeout(timer);
+      clearTimer();
+      activeController?.abort();
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [enabled, activeMs, hiddenBackoffMs]);
+  }, [enabled, activeMs, hiddenBackoffMs, maxErrorBackoffMs]);
+}
+
+/**
+ * Lightweight tick hook for updating relative "last synced X sec ago" displays
+ * and flagging stale sync state even when server responses remain unchanged.
+ */
+export function useNowTick(enabled = true, intervalMs = 5000): number {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (!enabled) return;
+    const id = setInterval(() => {
+      setNowMs(Date.now());
+    }, intervalMs);
+    return () => clearInterval(id);
+  }, [enabled, intervalMs]);
+
+  return nowMs;
 }

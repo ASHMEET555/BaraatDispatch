@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   PeopleApiError,
   createIdempotencyKey,
   extractAndStripInvitationToken,
+  isAbortError,
+  useNowTick,
   useVisibilityAwarePolling,
   type PeopleTransport,
 } from "./client";
@@ -25,6 +27,8 @@ const PALETTE = {
   red: "#C94444",
 };
 
+const STALE_CLIENT_SYNC_MS = 30000;
+
 const cardStyle: CSSProperties = {
   background: "#FFFFFF",
   color: PALETTE.navy,
@@ -39,7 +43,7 @@ const cardStyle: CSSProperties = {
 function formatIst(iso: string | null): string {
   if (!iso) return "--:--";
   const parsed = Date.parse(iso);
-  if (Number.isNaN(parsed)) return iso;
+  if (Number.isNaN(parsed)) return "--:--";
   return new Intl.DateTimeFormat("en-IN", {
     timeZone: "Asia/Kolkata",
     hour: "2-digit",
@@ -62,57 +66,101 @@ export function DriverPage({
   const [issueOpen, setIssueOpen] = useState(false);
   const [issueText, setIssueText] = useState("");
   const [scenario, setScenario] = useState<MockScenario>("normal");
+  const [lastClientSyncMs, setLastClientSyncMs] = useState<number | null>(null);
+
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const isMockTransport = transport instanceof MockPeopleApi;
+  const isCompleted = view?.state === "COMPLETED";
+  const nowMs = useNowTick(!isCompleted && !authError, 5000);
 
-  const bootstrap = useCallback(async () => {
-    try {
-      const stripped = extractAndStripInvitationToken();
-      const token = initialToken ?? stripped ?? (isMockTransport ? "drv-d1" : "");
-      if (!token) {
-        setAuthError({ code: 401, message: t(locale, "common.expiredBody") });
-        return;
-      }
-      const nextSession = await transport.exchangeSession(token);
-      setSession(nextSession);
-      const data = (await transport.getPickup(nextSession)) as DriverView;
-      setView(data);
-      setAuthError(null);
-      setOfflineNotice(Boolean(data.staleFeed));
-    } catch (err) {
-      if (err instanceof PeopleApiError && (err.statusCode === 401 || err.statusCode === 403 || err.statusCode === 404)) {
-        setAuthError({ code: err.statusCode, message: err.message });
-      } else {
-        setOfflineNotice(true);
-      }
-    }
-  }, [initialToken, isMockTransport, locale, transport]);
-
-  useEffect(() => {
-    void bootstrap();
-  }, [bootstrap]);
-
-  const refresh = useCallback(async () => {
-    if (!session) return;
-    try {
-      const latest = (await transport.getPickup(session)) as DriverView;
-      setView(latest);
-      setOfflineNotice(Boolean(latest.staleFeed));
-      setAuthError(null);
-    } catch (err) {
-      if (err instanceof PeopleApiError) {
-        if (err.statusCode === 401 || err.statusCode === 403 || err.statusCode === 404) {
+  const bootstrap = useCallback(
+    async (signal?: AbortSignal) => {
+      try {
+        const stripped = extractAndStripInvitationToken();
+        const token = initialToken ?? stripped ?? (isMockTransport ? "drv-d1" : "");
+        if (!token) {
+          if (mountedRef.current) {
+            setAuthError({ code: 401, message: t(locale, "common.expiredBody") });
+          }
+          return;
+        }
+        const nextSession = await transport.exchangeSession(token, { signal });
+        if (!mountedRef.current) return;
+        setSession(nextSession);
+        const data = (await transport.getPickup(nextSession, { signal })) as DriverView;
+        if (!mountedRef.current) return;
+        setView(data);
+        setLastClientSyncMs(Date.now());
+        setAuthError(null);
+        setOfflineNotice(Boolean(data.staleFeed));
+      } catch (err) {
+        if (isAbortError(err) || !mountedRef.current) return;
+        if (
+          err instanceof PeopleApiError &&
+          (err.statusCode === 401 || err.statusCode === 403 || err.statusCode === 404)
+        ) {
           setAuthError({ code: err.statusCode, message: err.message });
-        } else if (err.retryable) {
+        } else {
           setOfflineNotice(true);
         }
-      } else {
-        setOfflineNotice(true);
       }
-    }
-  }, [session, transport]);
+    },
+    [initialToken, isMockTransport, locale, transport]
+  );
 
-  useVisibilityAwarePolling(refresh, Boolean(session) && !authError, 3000, 15000);
+  useEffect(() => {
+    const controller = new AbortController();
+    void bootstrap(controller.signal);
+    return () => {
+      controller.abort();
+    };
+  }, [bootstrap]);
+
+  const refresh = useCallback(
+    async (signal?: AbortSignal): Promise<boolean> => {
+      if (!session) return true;
+      try {
+        const latest = (await transport.getPickup(session, { signal })) as DriverView;
+        if (!mountedRef.current) return true;
+        setView(latest);
+        if (!latest.staleFeed) {
+          setLastClientSyncMs(Date.now());
+        }
+        setOfflineNotice(Boolean(latest.staleFeed));
+        setAuthError(null);
+        return !latest.staleFeed;
+      } catch (err) {
+        if (isAbortError(err) || !mountedRef.current) return true;
+        if (err instanceof PeopleApiError) {
+          if (err.statusCode === 401 || err.statusCode === 403 || err.statusCode === 404) {
+            setAuthError({ code: err.statusCode, message: err.message });
+            return false;
+          }
+          setOfflineNotice(true);
+          return false;
+        }
+        setOfflineNotice(true);
+        return false;
+      }
+    },
+    [session, transport]
+  );
+
+  // Stop polling once run is COMPLETED; back off on hidden tabs and repeated errors
+  useVisibilityAwarePolling(
+    refresh,
+    Boolean(session) && !authError && !isCompleted,
+    3000,
+    15000,
+    30000
+  );
 
   async function dispatchAction(
     action: DriverAction,
@@ -132,9 +180,12 @@ export function DriverPage({
         issueReason: extra?.issueReason,
         handoffNote: extra?.handoffNote,
       });
+      if (!mountedRef.current) return;
       setView(updated);
+      setLastClientSyncMs(Date.now());
       setOfflineNotice(false);
     } catch (err) {
+      if (isAbortError(err) || !mountedRef.current) return;
       if (err instanceof PeopleApiError) {
         if (err.statusCode === 409) {
           setConflictError(t(locale, "driver.staleConflict"));
@@ -150,7 +201,9 @@ export function DriverPage({
         setOfflineNotice(true);
       }
     } finally {
-      setInFlight(false);
+      if (mountedRef.current) {
+        setInFlight(false);
+      }
     }
   }
 
@@ -160,8 +213,17 @@ export function DriverPage({
     transport.setScenario(next);
     setConflictError(null);
     setAuthError(null);
-    void refresh();
+    if (!session) {
+      void bootstrap();
+    } else {
+      void refresh();
+    }
   }
+
+  const clientAgeSec =
+    lastClientSyncMs !== null ? Math.max(0, Math.floor((nowMs - lastClientSyncMs) / 1000)) : null;
+  const syncTimedOut =
+    !isCompleted && lastClientSyncMs !== null && nowMs - lastClientSyncMs >= STALE_CLIENT_SYNC_MS;
 
   if (authError) {
     const expired = authError.code === 401;
@@ -180,17 +242,19 @@ export function DriverPage({
           {isMockTransport && (
             <button
               type="button"
+              className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
               onClick={() => handleScenarioChange("normal")}
               style={{
                 background: PALETTE.navy,
                 color: "#FFFFFF",
+                minHeight: "44px",
                 padding: "0.65rem 1rem",
                 borderRadius: "8px",
                 border: "none",
                 cursor: "pointer",
               }}
             >
-              Reset local mock session
+              {t(locale, "common.resetMock")}
             </button>
           )}
         </section>
@@ -226,14 +290,16 @@ export function DriverPage({
             fontSize: "0.8rem",
           }}
         >
-          <strong>Local Mock Double:</strong>
+          <strong>{t(locale, "common.localMockDouble")}:</strong>
           {(["normal", "offline", "stale_409", "expired_401"] as MockScenario[]).map((sc) => (
             <button
               key={sc}
               type="button"
+              className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
               onClick={() => handleScenarioChange(sc)}
               style={{
-                padding: "0.25rem 0.5rem",
+                minHeight: "36px",
+                padding: "0.25rem 0.55rem",
                 borderRadius: "6px",
                 border: `1px solid ${scenario === sc ? PALETTE.navy : "#C7C2B6"}`,
                 background: scenario === sc ? PALETTE.navy : "#FFFFFF",
@@ -270,7 +336,7 @@ export function DriverPage({
               {t(locale, "driver.nextPickup")}
             </span>
             <h1 style={{ fontSize: "1.25rem", fontWeight: 700, margin: "0.15rem 0 0" }}>
-              {view?.cabLabel ?? "Loading..."}
+              {view?.cabLabel ?? t(locale, "common.loading")}
             </h1>
           </div>
 
@@ -291,14 +357,18 @@ export function DriverPage({
             )}
             <button
               type="button"
+              className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+              aria-label={t(locale, "common.toggleLanguage")}
               onClick={() => setLocale((prev) => (prev === "en" ? "hi" : "en"))}
               style={{
                 border: `1px solid ${PALETTE.navy}`,
                 background: "#FFFFFF",
                 color: PALETTE.navy,
                 borderRadius: "6px",
-                padding: "0.2rem 0.5rem",
-                fontSize: "0.75rem",
+                minHeight: "44px",
+                padding: "0.3rem 0.65rem",
+                fontSize: "0.8rem",
+                fontWeight: 600,
                 cursor: "pointer",
               }}
             >
@@ -342,12 +412,13 @@ export function DriverPage({
             </span>
           )}
           <span style={{ color: "#52606D" }}>
-            {t(locale, "common.lastSync")}: {formatIst(view?.lastSyncAt ?? null)} IST · rev{" "}
-            {view?.revision ?? "-"}
+            {t(locale, "common.lastSync")}: {formatIst(view?.lastSyncAt ?? null)} IST
+            {clientAgeSec !== null ? ` (${clientAgeSec}${t(locale, "common.secAgo")})` : ""} ·{" "}
+            {t(locale, "common.rev")} {view?.revision ?? "-"}
           </span>
         </div>
 
-        {(offlineNotice || view?.staleFeed) && (
+        {(offlineNotice || view?.staleFeed || syncTimedOut) && (
           <div
             role="status"
             style={{
@@ -378,6 +449,7 @@ export function DriverPage({
             <p style={{ margin: "0 0 0.45rem", fontWeight: 600 }}>{conflictError}</p>
             <button
               type="button"
+              className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
               onClick={() => {
                 setConflictError(null);
                 void refresh();
@@ -387,7 +459,8 @@ export function DriverPage({
                 color: "#FFFFFF",
                 border: "none",
                 borderRadius: "6px",
-                padding: "0.35rem 0.7rem",
+                minHeight: "44px",
+                padding: "0.45rem 0.85rem",
                 cursor: "pointer",
                 fontWeight: 600,
               }}
@@ -483,6 +556,7 @@ export function DriverPage({
                   <div style={{ display: "flex", gap: "0.5rem", marginTop: "0.5rem" }}>
                     <button
                       type="button"
+                      className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
                       disabled={inFlight}
                       onClick={() => void dispatchAction("BOARD_GROUP", { groupId: grp.groupId })}
                       style={{
@@ -491,7 +565,8 @@ export function DriverPage({
                         color: "#FFFFFF",
                         border: "none",
                         borderRadius: "6px",
-                        padding: "0.45rem 0.6rem",
+                        minHeight: "44px",
+                        padding: "0.5rem 0.65rem",
                         fontWeight: 600,
                         cursor: inFlight ? "not-allowed" : "pointer",
                       }}
@@ -500,6 +575,7 @@ export function DriverPage({
                     </button>
                     <button
                       type="button"
+                      className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
                       disabled={inFlight}
                       onClick={() => void dispatchAction("MARK_NO_SHOW", { groupId: grp.groupId })}
                       style={{
@@ -507,7 +583,8 @@ export function DriverPage({
                         color: PALETTE.red,
                         border: `1px solid ${PALETTE.red}`,
                         borderRadius: "6px",
-                        padding: "0.45rem 0.6rem",
+                        minHeight: "44px",
+                        padding: "0.5rem 0.65rem",
                         fontWeight: 600,
                         cursor: inFlight ? "not-allowed" : "pointer",
                       }}
@@ -529,6 +606,7 @@ export function DriverPage({
         {primaryAction ? (
           <button
             type="button"
+            className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
             disabled={!canSubmitPrimary}
             onClick={() =>
               void dispatchAction(
@@ -540,11 +618,12 @@ export function DriverPage({
             }
             style={{
               width: "100%",
+              minHeight: "48px",
               background: canSubmitPrimary ? PALETTE.navy : "#9AA5B1",
               color: "#FFFFFF",
               border: "none",
               borderRadius: "10px",
-              padding: "0.95rem 1rem",
+              padding: "0.9rem 1rem",
               fontSize: "1.05rem",
               fontWeight: 700,
               cursor: canSubmitPrimary ? "pointer" : "not-allowed",
@@ -573,10 +652,14 @@ export function DriverPage({
           <a
             href={`https://maps.google.com/?q=${navQuery}`}
             target="_blank"
-            rel="noreferrer"
+            rel="noopener noreferrer"
+            className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
             style={{
               flex: 1,
-              textAlign: "center",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              minHeight: "44px",
               textDecoration: "none",
               border: `1px solid ${PALETTE.navy}`,
               color: PALETTE.navy,
@@ -590,9 +673,11 @@ export function DriverPage({
           </a>
           <button
             type="button"
+            className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
             onClick={() => setIssueOpen((o) => !o)}
             style={{
               flex: 1,
+              minHeight: "44px",
               background: "#FFFFFF",
               border: `1px solid ${PALETTE.red}`,
               color: PALETTE.red,
@@ -636,8 +721,10 @@ export function DriverPage({
             />
             <button
               type="submit"
+              className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
               disabled={inFlight || !issueText.trim()}
               style={{
+                minHeight: "44px",
                 background: PALETTE.red,
                 color: "#FFFFFF",
                 border: "none",
