@@ -1,0 +1,297 @@
+{
+  "python": "3.13.2",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "nodeBudget": 50000,
+  "results": [
+    {
+      "case": "overnight",
+      "mode": "greedy",
+      "metrics": {
+        "status": "READY",
+        "servedGroups": 15,
+        "unservedGroups": 0,
+        "unservedPriority": 0,
+        "meanGuestWaitMin": 12.46,
+        "meanPriorityGuestWaitMin": 11.86,
+        "assignmentChanges": 0,
+        "changedRuns": 0,
+        "capacityViolations": 0,
+        "doubleBookings": 0,
+        "lockedRosterChanges": 0,
+        "invalidPickups": 0,
+        "unservedMismatch": false
+      },
+      "warmSolveMs": {
+        "n": 10,
+        "p50": 0.904,
+        "p95": 1.179
+      },
+      "coldProcessMs": {
+        "n": 5,
+        "p50": 143.907,
+        "p95": 161.131
+      }
+    },
+    {
+      "case": "overnight",
+      "mode": "repair",
+      "metrics": {
+        "status": "READY",
+        "servedGroups": 15,
+        "unservedGroups": 0,
+        "unservedPriority": 0,
+        "meanGuestWaitMin": 12.46,
+        "meanPriorityGuestWaitMin": 11.86,
+        "assignmentChanges": 0,
+        "changedRuns": 0,
+        "capacityViolations": 0,
+        "doubleBookings": 0,
+        "lockedRosterChanges": 0,
+        "invalidPickups": 0,
+        "unservedMismatch": false
+      },
+      "warmSolveMs": {
+        "n": 10,
+        "p50": 1.221,
+        "p95": 2.101
+      },
+      "coldProcessMs": {
+        "n": 5,
+        "p50": 142.558,
+        "p95": 151.208
+      }
+    },
+    {
+      "case": "midnight-delay",
+      "mode": "greedy",
+      "metrics": {
+        "status": "READY",
+        "servedGroups": 14,
+        "unservedGroups": 1,
+        "unservedPriority": 1,
+        "meanGuestWaitMin": 13.21,
+        "meanPriorityGuestWaitMin": 12.67,
+        "assignmentChanges": 2,
+        "changedRuns": 2,
+        "capacityViolations": 0,
+        "doubleBookings": 0,
+        "lockedRosterChanges": 0,
+        "invalidPickups": 0,
+        "unservedMismatch": false
+      },
+      "warmSolveMs": {
+        "n": 10,
+        "p50": 0.797,
+        "p95": 1.615
+      },
+      "coldProcessMs": {
+        "n": 5,
+        "p50": 141.659,
+        "p95": 154.627
+      }
+    },
+    {
+      "case": "midnight-delay",
+      "mode": "repair",
+      "metrics": {
+        "status": "READY",
+        "servedGroups": 14,
+        "unservedGroups": 1,
+        "unservedPriority": 0,
+        "meanGuestWaitMin": 12.64,
+        "meanPriorityGuestWaitMin": 11.86,
+        "assignmentChanges": 1,
+        "changedRuns": 1,
+        "capacityViolations": 0,
+        "doubleBookings": 0,
+        "lockedRosterChanges": 0,
+        "invalidPickups": 0,
+        "unservedMismatch": false
+      },
+      "warmSolveMs": {
+        "n": 10,
+        "p50": 1.207,
+        "p95": 1.686
+      },
+      "coldProcessMs": {
+        "n": 5,
+        "p50": 143.625,
+        "p95": 149.383
+      }
+    },
+    {
+      "case": "accessible-cab-outage",
+      "mode": "greedy",
+      "metrics": {
+        "status": "READY",
+        "servedGroups": 13,
+        "unservedGroups": 2,
+        "unservedPriority": 1,
+        "meanGuestWaitMin": 12.46,
+        "meanPriorityGuestWaitMin": 11.33,
+        "assignmentChanges": 2,
+        "changedRuns": 1,
+        "capacityViolations": 0,
+        "doubleBookings": 0,
+        "lockedRosterChanges": 0,
+        "invalidPickups": 0,
+        "unservedMismatch": false
+      },
+      "warmSolveMs": {
+        "n": 10,
+        "p50": 0.914,
+        "p95": 1.753
+      },
+      "coldProcessMs": {
+        "n": 5,
+        "p50": 146.919,
+        "p95": 155.605
+      }
+    },
+    {
+      "case": "accessible-cab-outage",
+      "mode": "repair",
+      "metrics": {
+        "status": "READY",
+        "servedGroups": 13,
+        "unservedGroups": 2,
+        "unservedPriority": 1,
+        "meanGuestWaitMin": 12.46,
+        "meanPriorityGuestWaitMin": 11.33,
+        "assignmentChanges": 2,
+        "changedRuns": 1,
+        "capacityViolations": 0,
+        "doubleBookings": 0,
+        "lockedRosterChanges": 0,
+        "invalidPickups": 0,
+        "unservedMismatch": false
+      },
+      "warmSolveMs": {
+        "n": 10,
+        "p50": 2.34,
+        "p95": 2.553
+      },
+      "coldProcessMs": {
+        "n": 5,
+        "p50": 146.446,
+        "p95": 153.927
+      }
+    },
+    {
+      "case": "locked-capacity",
+      "mode": "greedy",
+      "metrics": {
+        "status": "READY",
+        "servedGroups": 14,
+        "unservedGroups": 1,
+        "unservedPriority": 0,
+        "meanGuestWaitMin": 12.89,
+        "meanPriorityGuestWaitMin": 11.33,
+        "assignmentChanges": 1,
+        "changedRuns": 1,
+        "capacityViolations": 0,
+        "doubleBookings": 0,
+        "lockedRosterChanges": 0,
+        "invalidPickups": 0,
+        "unservedMismatch": false
+      },
+      "warmSolveMs": {
+        "n": 10,
+        "p50": 0.848,
+        "p95": 0.999
+      },
+      "coldProcessMs": {
+        "n": 5,
+        "p50": 155.497,
+        "p95": 161.288
+      }
+    },
+    {
+      "case": "locked-capacity",
+      "mode": "repair",
+      "metrics": {
+        "status": "READY",
+        "servedGroups": 14,
+        "unservedGroups": 1,
+        "unservedPriority": 0,
+        "meanGuestWaitMin": 12.89,
+        "meanPriorityGuestWaitMin": 11.33,
+        "assignmentChanges": 1,
+        "changedRuns": 1,
+        "capacityViolations": 0,
+        "doubleBookings": 0,
+        "lockedRosterChanges": 0,
+        "invalidPickups": 0,
+        "unservedMismatch": false
+      },
+      "warmSolveMs": {
+        "n": 10,
+        "p50": 0.821,
+        "p95": 1.281
+      },
+      "coldProcessMs": {
+        "n": 5,
+        "p50": 144.905,
+        "p95": 145.049
+      }
+    },
+    {
+      "case": "past-departure",
+      "mode": "greedy",
+      "metrics": {
+        "status": "READY",
+        "servedGroups": 13,
+        "unservedGroups": 2,
+        "unservedPriority": 0,
+        "meanGuestWaitMin": 14.16,
+        "meanPriorityGuestWaitMin": 12.17,
+        "assignmentChanges": 3,
+        "changedRuns": 2,
+        "capacityViolations": 0,
+        "doubleBookings": 0,
+        "lockedRosterChanges": 0,
+        "invalidPickups": 0,
+        "unservedMismatch": false
+      },
+      "warmSolveMs": {
+        "n": 10,
+        "p50": 0.761,
+        "p95": 2.742
+      },
+      "coldProcessMs": {
+        "n": 5,
+        "p50": 153.259,
+        "p95": 160.663
+      }
+    },
+    {
+      "case": "past-departure",
+      "mode": "repair",
+      "metrics": {
+        "status": "READY",
+        "servedGroups": 13,
+        "unservedGroups": 2,
+        "unservedPriority": 0,
+        "meanGuestWaitMin": 13.52,
+        "meanPriorityGuestWaitMin": 12.17,
+        "assignmentChanges": 2,
+        "changedRuns": 1,
+        "capacityViolations": 0,
+        "doubleBookings": 0,
+        "lockedRosterChanges": 0,
+        "invalidPickups": 0,
+        "unservedMismatch": false
+      },
+      "warmSolveMs": {
+        "n": 10,
+        "p50": 1.084,
+        "p95": 1.359
+      },
+      "coldProcessMs": {
+        "n": 5,
+        "p50": 143.592,
+        "p95": 169.14
+      }
+    }
+  ]
+}

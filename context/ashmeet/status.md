@@ -1,9 +1,9 @@
 # Ashmeet status
 
-- Owner / task / state: Ashmeet / A7 / REVIEW
-- Branch / base / contract: a/A7-planner-fix / 67d887f / v1
-- Completed: Fixed allocator import and budget handling, updated README and rehearsal handoff.
-- Evidence: 77 dispatch tests, web build and Edge rehearsal passed.
-- Environment: local synthetic wedding 101
-- Dependencies: AWS proposal wiring belongs to goel-raghav. Shell registration awaits v1 wire alignment.
-- Next: Teammate review and shared staging rehearsal after integration.
+- Owner / task / state: Ashmeet / A8 / REVIEW
+- Branch / base / contract: a/A8-release-evidence / 55ba454 / v1
+- Completed: Overnight synthetic fixture, five repeatable cases, import and limit checks, T17 greedy comparison, and regression-test comments.
+- Evidence: 97 dispatch tests and 34 operations tests passed. Web build, driver-first replay and duplicate replay passed. See docs/dispatch/a8-acceptance.md.
+- Environment: local fixtures, 50,000-node search budget.
+- Dependencies: CP-SAT, travel-time reuse and deployed planner verification remain open.
+- Next: Teammate review before freeze and shared rehearsal.
