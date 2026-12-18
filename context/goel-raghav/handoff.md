@@ -1,15 +1,12 @@
 # Handoff — goel-raghav (`Raghav-Code-dt`)
 
-## C6 Cloud Contention, T11–T15, Alarms & Audit (2026-12-18 20:30 IST)
+## C7 Runbook, Schedule Stability & Clean Reset Verification (2026-12-18 20:42 IST)
 
-- **Branch / Base SHA:** `dev/goel-raghav` (base `d2564b0`)
+- **Branch / Base SHA:** `dev/goel-raghav` (base `8d28a21`)
 - **Region / Stack:** `ap-southeast-2` / `baraat-dispatch-staging` (`UPDATE_COMPLETE`)
-- **Alarms & DLQ Audit:**
-  - `baraat-dispatch-api-errors-staging`: `OK`
-  - `baraat-dispatch-planner-errors-staging`: `OK`
-  - `baraat-dispatch-notifier-dlq-staging`: `OK` (`ApproximateNumberOfMessages: 0`)
-- **Measured Cloud Results (`aws/scripts/run_c6_suite.py`):**
-  - `T11`–`T15`: `5/5` passed (`T11`, `T12`, `T13`, `T14`, `T15` all `true`)
-  - Contention (`100` trials, seed `20261219`): `100/100` passed (`driver_200=96`, `event_200=100`, `driver_409=4`, zero 5xx)
-  - Latencies: `cold_p50=689.14 ms`, `cold_p95=1585.49 ms`, `warm_p50=709.44 ms`, `warm_p95=1168.41 ms`, `mean=787.81 ms`
-  - Evidence saved in `context/goel-raghav/evidence/c6-results.json`
+- **Amplify Preview:** `https://staging.d3fh0i41stzxlu.amplifyapp.com` (`200 OK`)
+- **API Base URL:** `https://388ib06ez5.execute-api.ap-southeast-2.amazonaws.com/staging`
+- **Completed:**
+  - `PollerScheduleState` defaults to `DISABLED` so scheduled polling does not mutate `WED#101` mid-demo; toggleable via `sam deploy --parameter-overrides PollerScheduleState=ENABLED`.
+  - Full deployment, secret-injection, reset, rollback, and cleanup guide published in `docs/cloud/deployment-runbook.md`.
+  - Clean `WED#101` reset exercised (`revision: 1`), `9/9` unit tests passed, `/v1/health` and Amplify Hosting both return `200 OK`.

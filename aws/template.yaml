@@ -17,6 +17,13 @@ Parameters:
     Type: String
     Default: ''
     Description: Optional email for AWS Budgets $10/month alert (leave blank to skip)
+  PollerScheduleState:
+    Type: String
+    Default: DISABLED
+    AllowedValues:
+      - ENABLED
+      - DISABLED
+    Description: EventBridge schedule state for PollerFunction (keep DISABLED during demo rehearsals to prevent background revision drift)
 
 Conditions:
   HasBudgetEmail: !Not [!Equals [!Ref BudgetAlertEmail, '']]
@@ -316,7 +323,7 @@ Resources:
           Type: Schedule
           Properties:
             Schedule: rate(15 minutes)
-            Enabled: true
+            State: !Ref PollerScheduleState
 
   PlannerFunctionLogGroup:
     Type: AWS::Logs::LogGroup
