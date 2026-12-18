@@ -154,7 +154,7 @@ def preview(board, *, repair=False, budget=50_000, fixed=None):
             place(i + 1, tuple(a + b for a, b in zip(score, delta)), [*unserved, gid])
 
     place(0, (0, 0, 0, 0, 0, 0), [])
-    if remaining <= 0:
+if remaining <= 0 and result is None:
         return {"status": "TIMEOUT", "errors": ["Local search budget exhausted"]}
     if result is None:
         return {"status": "INFEASIBLE", "errors": ["Frozen assignments cannot be retained"]}
