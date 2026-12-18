@@ -541,3 +541,91 @@ def test_aviationstack_empty_partial_codeshare_and_validation_error():
     assert "flight_date" in val_err.fault.message
     assert "secret123" not in val_err.fault.message
 
+
+def test_railradar_scheduled_with_delay_promotes_to_delayed_and_preserves_provider_status():
+    clock = FrozenClock(datetime(2026, 12, 18, 20, 38, 4, tzinfo=IST))
+    payload = {
+        "success": True,
+        "data": {
+            "trainNumber": "12919",
+            "journeyDate": "2026-12-18",
+            "observedAt": "2026-12-18T20:38:04+05:30",
+            "status": "SCHEDULED",
+            "route": [
+                {
+                    "stationCode": "NDLS",
+                    "stopSequence": 14,
+                    "scheduledAt": "2026-12-19T04:15:00+05:30",
+                    "estimatedAt": "2026-12-19T04:53:00+05:30",
+                    "actualAt": None,
+                    "status": "SCHEDULED",
+                }
+            ],
+        },
+    }
+    q = ArrivalQuery("101", "T1", Mode.TRAIN, "12919", "2026-12-18", "NDLS", stop_sequence=14)
+    res = fetch_train(q, MockHttpClient([HttpResponse(200, payload)]), clock=clock)
+    assert res.ok is True and res.observation is not None
+    assert res.observation.status == ArrivalStatus.DELAYED
+    assert res.observation.actual_at is None
+    assert res.observation.estimated_at == datetime(2026, 12, 19, 4, 53, tzinfo=IST)
+    assert res.observation.raw_provenance["providerStatus"] == "SCHEDULED"
+
+
+def test_flight_discovery_omits_iata_sends_limit_and_matches_across_date_rollover(monkeypatch):
+    clock = FrozenClock(datetime(2026, 12, 19, 0, 15, tzinfo=IST))
+    captured: dict = {}
+
+    class RecordingClient:
+        def get(self, url, *, headers=None, params=None, timeout_s=3.0):
+            captured["url"] = url
+            captured["params"] = dict(params or {})
+            return HttpResponse(
+                200,
+                {
+                    "pagination": {"limit": 1, "offset": 0, "count": 1, "total": 10},
+                    "data": [
+                        {
+                            "flight_date": "2026-12-18",  # UTC vs IST rollover
+                            "flight_status": "active",
+                            "arrival": {
+                                "iata": "DEL",
+                                "terminal": "T3",
+                                "scheduled": "2026-12-18T19:00:00+00:00",
+                                "estimated": "2026-12-18T19:20:00+00:00",
+                            },
+                            "flight": {"iata": "UK995", "number": "995"},
+                        }
+                    ],
+                },
+            )
+
+    res = fetch_flight(
+        ArrivalQuery("101", "F1", Mode.FLIGHT, "MATCH_FIRST", "2026-12-19", "DEL"),
+        RecordingClient(),
+        api_key="test-key-xyz",
+        limit=1,
+        match_first=True,
+        clock=clock,
+    )
+    assert res.ok is True and res.observation is not None
+    assert "flight_iata" not in captured["params"]
+    assert "flight_number" not in captured["params"]
+    assert captured["params"]["arr_iata"] == "DEL"
+    assert captured["params"]["limit"] == 1
+    assert res.observation.service_number == "UK995"
+    assert res.observation.status == ArrivalStatus.IN_FLIGHT
+
+    # live_probe discovery + --inspect-keys outputs schemaKeys with types only
+    monkeypatch.setenv("FLIGHT_API_KEY", "test-key-xyz")
+    monkeypatch.delenv("FLIGHT_PROBE_IATA", raising=False)
+    monkeypatch.setattr("operations.live_probe.UrllibHttpClient", lambda: RecordingClient())
+    report = run_probe(mode="flight", env_file="__none__.env", inspect_keys=True, any_flight=True)
+    flight_res = report["results"]["flight"]
+    assert flight_res["outcome"] == "LIVE_SUCCESS"
+    assert flight_res["discoveryMode"] is True
+    assert flight_res["schemaKeys"]["data[].flight.iata"] == "str"
+    assert "UK995" not in json.dumps(flight_res["schemaKeys"])
+    assert "test-key-xyz" not in json.dumps(report)
+
+

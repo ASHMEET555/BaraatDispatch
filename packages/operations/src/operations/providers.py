@@ -802,6 +802,14 @@ def _parse_railradar_payload(
             status = ArrivalStatus.DELAYED
         elif safe_loc or estimated_at is not None:
             status = ArrivalStatus.ON_TIME
+    elif (
+        status in (ArrivalStatus.SCHEDULED, ArrivalStatus.ON_TIME)
+        and actual_at is None
+        and estimated_at is not None
+        and scheduled_at is not None
+        and (_ensure_aware(estimated_at) - _ensure_aware(scheduled_at)).total_seconds() / 60.0 > 5.0
+    ):
+        status = ArrivalStatus.DELAYED
     elif status == ArrivalStatus.ON_TIME and delay_min is not None and delay_min > 0:
         status = ArrivalStatus.DELAYED
 
@@ -834,6 +842,7 @@ def _parse_railradar_payload(
         raw_provenance={
             "overnight": bool(inner.get("overnight", False)),
             "stopSequence": stop_seq,
+            "providerStatus": str(raw_status_candidate) if raw_status_candidate is not None else None,
             "exceptions": sanitized_exceptions,
             "currentLocation": safe_loc,
         },
@@ -871,12 +880,15 @@ def _parse_aviationstack_payload(
     query: ArrivalQuery,
     now: datetime,
     rl_headers: dict[str, str],
+    *,
+    match_first: bool = False,
 ) -> FetchResult:
     rows = data.get("data")
     if not isinstance(rows, list):
         raise ValueError("Missing data[] in Aviationstack payload")
 
     q_svc = _normalize_iata(query.service_number)
+    discovery = match_first or q_svc in ("", "*", "ANY")
     matched: list[tuple[int, dict[str, Any]]] = []
     for row in rows:
         if not isinstance(row, dict):
@@ -887,19 +899,19 @@ def _parse_aviationstack_payload(
         if arr_iata and arr_iata != query.destination.upper():
             continue
         row_date = row.get("flight_date")
-        if row_date and str(row_date) != query.service_date:
+        if not discovery and row_date and str(row_date) != query.service_date:
             continue
         flight_iata = _normalize_iata(str(flight.get("iata") or ""))
         flight_num = _normalize_iata(str(flight.get("number") or ""))
         codeshared = flight.get("codeshared") if isinstance(flight.get("codeshared"), dict) else {}
         cs_iata = _normalize_iata(str(codeshared.get("flight_iata") or ""))
-        if q_svc in (flight_iata, flight_num, cs_iata) or not (flight_iata or flight_num):
+        if discovery or q_svc in (flight_iata, flight_num, cs_iata) or not (flight_iata or flight_num):
             score = 0
             if arr_iata == query.destination.upper():
                 score += 4
             if row_date and str(row_date) == query.service_date:
                 score += 4
-            if flight_iata == q_svc or cs_iata == q_svc:
+            if not discovery and (flight_iata == q_svc or cs_iata == q_svc):
                 score += 2
             if not codeshared:
                 score += 1
@@ -1191,6 +1203,8 @@ def fetch_flight(
     base_url: str = "https://api.aviationstack.com/v1",
     api_key: str | None = None,
     free_tier_mode: bool = True,
+    limit: int | None = None,
+    match_first: bool = False,
     headers: Mapping[str, str] | None = None,
     retry_policy: RetryPolicy | None = None,
     circuit_breaker: CircuitBreaker | None = None,
@@ -1217,13 +1231,17 @@ def fetch_flight(
 
     policy = retry_policy or RetryPolicy()
     clean_svc = _normalize_iata(query.service_number)
+    discovery = match_first or clean_svc in ("", "*", "ANY")
     params: dict[str, Any] = {
         "arr_iata": query.destination.upper(),
     }
-    if clean_svc.isdigit():
-        params["flight_number"] = clean_svc
-    else:
-        params["flight_iata"] = clean_svc
+    if not discovery:
+        if clean_svc.isdigit():
+            params["flight_number"] = clean_svc
+        else:
+            params["flight_iata"] = clean_svc
+    if limit is not None:
+        params["limit"] = limit
     if api_key:
         params["access_key"] = api_key
     if not free_tier_mode:
@@ -1244,7 +1262,13 @@ def fetch_flight(
 
     try:
         if isinstance(data.get("data"), list):
-            res = _parse_aviationstack_payload(data, query, now, rl_headers)
+            res = _parse_aviationstack_payload(
+                data,
+                query,
+                now,
+                rl_headers,
+                match_first=discovery,
+            )
         else:
             flight_record: dict[str, Any] = data
             if isinstance(data.get("flights"), list):

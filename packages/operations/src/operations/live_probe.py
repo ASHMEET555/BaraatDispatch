@@ -102,7 +102,7 @@ def probe_train_live(
             },
         }
         if inspect_keys:
-            out["schemaShape"] = res.schema_shape
+            out["schemaKeys"] = res.schema_shape
         return out
 
     fault = res.fault
@@ -126,6 +126,8 @@ def probe_flight_live(
     dotenv_vars: dict[str, str] | None = None,
     *,
     inspect_keys: bool = False,
+    any_flight: bool = False,
+    limit: int | None = None,
 ) -> dict[str, Any]:
     env_map = dotenv_vars if dotenv_vars is not None else _load_dotenv_if_present()
     api_key = _get_env("FLIGHT_API_KEY", env_map)
@@ -138,7 +140,9 @@ def probe_flight_live(
         }
 
     base_url = _get_env("FLIGHT_API_BASE_URL", env_map, "https://api.aviationstack.com/v1")
-    flight_iata = _get_env("FLIGHT_PROBE_IATA", env_map, "AI801")
+    flight_iata = "" if any_flight else _get_env("FLIGHT_PROBE_IATA", env_map, "")
+    discovery = any_flight or not flight_iata
+    effective_limit = limit if limit is not None else (1 if discovery else None)
     today_ist = datetime.now(IST).strftime("%Y-%m-%d")
     dest = _get_env("FLIGHT_PROBE_DEST", env_map, "DEL")
 
@@ -146,7 +150,7 @@ def probe_flight_live(
         wedding_id="probe",
         arrival_id="PROBE-FLIGHT",
         mode=Mode.FLIGHT,
-        service_number=flight_iata,
+        service_number=flight_iata or "MATCH_FIRST",
         service_date=today_ist,
         destination=dest,
     )
@@ -157,6 +161,8 @@ def probe_flight_live(
         base_url=base_url,
         api_key=api_key,
         free_tier_mode=True,
+        limit=effective_limit,
+        match_first=discovery,
         retry_policy=RetryPolicy(max_attempts=1, timeout_s=5.0),
         clock=SystemClock(),
     )
@@ -166,6 +172,7 @@ def probe_flight_live(
             "provider": "aviationstack",
             "mode": "FLIGHT",
             "outcome": "LIVE_SUCCESS",
+            "discoveryMode": discovery,
             "topLevelKeys": list(res.top_level_keys),
             "rateLimitHeaders": res.rate_limit_headers,
             "observationSummary": {
@@ -182,7 +189,7 @@ def probe_flight_live(
             },
         }
         if inspect_keys:
-            out_f["schemaShape"] = res.schema_shape
+            out_f["schemaKeys"] = res.schema_shape
         return out_f
 
     fault = res.fault
@@ -207,6 +214,8 @@ def run_probe(
     env_file: str | None = None,
     *,
     inspect_keys: bool = False,
+    any_flight: bool = False,
+    limit: int | None = None,
 ) -> dict[str, Any]:
     dotenv_vars = _load_dotenv_if_present(Path(env_file) if env_file else None)
     report: dict[str, Any] = {
@@ -217,7 +226,12 @@ def run_probe(
     if mode in ("train", "both"):
         report["results"]["train"] = probe_train_live(dotenv_vars, inspect_keys=inspect_keys)
     if mode in ("flight", "both"):
-        report["results"]["flight"] = probe_flight_live(dotenv_vars, inspect_keys=inspect_keys)
+        report["results"]["flight"] = probe_flight_live(
+            dotenv_vars,
+            inspect_keys=inspect_keys,
+            any_flight=any_flight,
+            limit=limit,
+        )
     return json.loads(redact_secrets(json.dumps(report)))
 
 
@@ -230,8 +244,25 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Include redacted JSON key paths and value types without raw values or PII",
     )
+    parser.add_argument(
+        "--any-flight",
+        action="store_true",
+        help="Omit flight_iata and discover the first arriving flight at dest",
+    )
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="Limit results returned by flight query (defaults to 1 in discovery mode)",
+    )
     args = parser.parse_args(argv)
-    report = run_probe(mode=args.mode, env_file=args.env_file, inspect_keys=args.inspect_keys)
+    report = run_probe(
+        mode=args.mode,
+        env_file=args.env_file,
+        inspect_keys=args.inspect_keys,
+        any_flight=args.any_flight,
+        limit=args.limit,
+    )
     print(redact_secrets(json.dumps(report, indent=2)))
     return 0
 
