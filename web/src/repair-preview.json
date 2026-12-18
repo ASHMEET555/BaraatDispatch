@@ -1,0 +1,40 @@
+{
+  "status": "READY",
+  "baseRevision": 1,
+  "assignments": {
+    "R1": [
+      "G1"
+    ],
+    "R2": [
+      "G2",
+      "G3"
+    ],
+    "R3": [
+      "G4"
+    ]
+  },
+  "unserved": [],
+  "diff": [
+    {
+      "groupId": "G2",
+      "from": "R1",
+      "to": "R2"
+    }
+  ],
+  "rejections": {
+    "G1": {
+      "R2": "WAIT_LIMIT",
+      "R3": "WAIT_LIMIT"
+    },
+    "G2": {
+      "R1": "WAIT_LIMIT"
+    },
+    "G3": {
+      "R1": "WAIT_LIMIT"
+    },
+    "G4": {
+      "R1": "WAIT_LIMIT",
+      "R2": "WAIT_LIMIT"
+    }
+  }
+}

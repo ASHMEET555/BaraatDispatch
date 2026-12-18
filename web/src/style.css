@@ -1,3 +1,27 @@
-body { background: #f8f6f1; color: #14283f; font: 1rem system-ui; max-width: 58rem; margin: 3rem auto; padding: 0 1rem; }
-.track { border-top: 1px solid #c2c4c7; }
-.pickup { border-left: 4px solid #d89532; padding: .7rem; background: white; width: fit-content; }
+:root {
+  --canvas: #faf9f5; --surface: #f4f3ee; --border: #e8e6dc;
+  --ink: #0a0a0a; --charcoal: #141413; --muted: #5c5a55;
+  --cobalt: #2026d2; --clay: #d97757;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--canvas); color: var(--ink); font: 1rem/1.5 system-ui, sans-serif; }
+main { max-width: 70rem; margin: auto; padding: 1.5rem clamp(1rem, 5vw, 4rem); }
+.masthead, .heading { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
+.masthead { padding-bottom: 1rem; border-bottom: 1px solid var(--border); }
+.masthead small { background: var(--surface); padding: .3rem .65rem; border-radius: .4rem; }
+.heading { margin: clamp(2rem, 7vw, 5rem) 0 1.75rem; }
+h1 { font: 500 clamp(2.5rem, 7vw, 5rem)/1.04 Georgia, serif; margin: .2rem 0; letter-spacing: -.04em; }
+p { color: var(--muted); }
+button { font: inherit; font-weight: 650; background: var(--cobalt); color: var(--canvas); border: 0; border-radius: .5rem; padding: .75rem 1rem; cursor: pointer; transition: background .18s; }
+button:hover { background: #181da8; }
+button:focus-visible { outline: 2px solid var(--charcoal); outline-offset: 3px; }
+.schedule { background: var(--surface); padding: clamp(.9rem, 3vw, 2rem); border: 1px solid var(--border); border-radius: .8rem; }
+.schedule section { padding: .7rem 0; display: grid; grid-template-columns: 5rem 1fr; align-items: center; gap: .5rem; }
+h2 { font-size: .95rem; margin: 0; }
+.track { border-left: 1px solid var(--border); background: linear-gradient(var(--border), var(--border)) center / 100% 1px no-repeat; }
+.pickup { border: 1px solid var(--border); border-left: 4px solid var(--cobalt); background: var(--canvas); padding: .55rem .7rem; width: fit-content; border-radius: .4rem; }
+.changed { border-left-color: var(--clay); animation: highlight .45s ease-out; }
+.decision { border-left: 4px solid var(--clay); padding: .75rem 1rem; background: var(--surface); color: var(--charcoal); }
+@keyframes highlight { from { opacity: .45; transform: translateY(4px); } }
+@media (max-width: 36rem) { .schedule section { display: block; } .pickup { font-size: .85rem; } }
+@media (prefers-reduced-motion: reduce) { *, *::after { animation: none !important; transition: none !important; } }
