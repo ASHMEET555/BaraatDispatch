@@ -52,7 +52,10 @@ const cardStyle: CSSProperties = {
   border: "1px solid #D8D4CA",
   borderRadius: "14px",
   padding: "1.1rem",
+  width: "100%",
   maxWidth: "30rem",
+  boxSizing: "border-box",
+  overflowWrap: "anywhere",
   margin: "0 auto",
   boxShadow: "0 4px 16px rgba(20, 40, 63, 0.06)",
 };
@@ -97,6 +100,7 @@ export function DriverPage({
   const browserOnline = useOnlineStatus();
   const wasOfflineRef = useRef(false);
   const reconcileInFlightRef = useRef(false);
+  const actionInFlightRef = useRef(false);
   const preOfflineSnapshotRef = useRef<{
     revision: number;
     runVersion: number | null;
@@ -271,11 +275,13 @@ export function DriverPage({
       !view.runId ||
       view.runVersion === null ||
       inFlight ||
+      actionInFlightRef.current ||
       isOffline ||
       Boolean(conflictError)
     ) {
       return;
     }
+    actionInFlightRef.current = true;
     const previousSnapshot = view;
     setInFlight(true);
     setConflictError(null);
@@ -324,6 +330,7 @@ export function DriverPage({
         setNetworkOffline(true);
       }
     } finally {
+      actionInFlightRef.current = false;
       if (mountedRef.current) {
         setInFlight(false);
       }
@@ -459,13 +466,14 @@ export function DriverPage({
         <header
           style={{
             display: "flex",
+            flexWrap: "wrap",
             justifyContent: "space-between",
             alignItems: "center",
             gap: "0.5rem",
             marginBottom: "0.75rem",
           }}
         >
-          <div>
+          <div style={{ minWidth: 0 }}>
             <span
               style={{
                 fontSize: "0.75rem",

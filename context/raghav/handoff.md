@@ -1,19 +1,20 @@
 # Handoff — Raghav (`IrrelevantGuy69`)
 
-## 2026-12-18 21:04 IST — Work Package R4 + R5 (`dev/raghav` over `db9daa6`)
+## 2026-12-18 21:16 IST — Work Package R6 (`dev/raghav` over `db9daa6`)
 
-### Ready for `goel-raghav` (`Raghav-Code-dt` / AWS C4–C5)
-- **Zero-dependency Python (`packages/operations/`):** `baraat-operations` remains 100% Python stdlib (`urllib.request`, `urllib.parse`, `email.utils`, `zoneinfo` + stdlib fallback table) with zero AWS SDK or third-party runtime dependencies.
-- **Confirmed Aviationstack `+00:00` local-wall-clock fix:** `providers.py` (`_normalize_aviationstack_dt`) strips Aviationstack's placeholder `+00:00` suffix and resolves the offset from `arrival.timezone` (`raw_provenance["timezoneNormalizedFrom"] = "arrival.timezone"`), preserving explicit non-UTC offsets in `isMock: true` fixtures.
-- **Redacted live probes (`LIVE_SUCCESS`):**
-  - **RailRadar (`12919` → `NDLS`):** `LIVE_SUCCESS` (`498/500` monthly, `29/30` per-minute); future-`actualAt` routed to `estimatedAt`, `SCHEDULED`/`ON_TIME` + `>5m` delay promoted to `DELAYED`.
-  - **Aviationstack (`6E246` → `DEL` discovery):** `LIVE_SUCCESS` (`baggageReady: false` even with `data[].arrival.baggage` `str`, `arrival.delay: null`, `data[].live: null`; earlier `AI801` confirmed `NO_RESULT`; sends no quota headers).
-- **R5 Transitions & Projections (`IssueKind`, Handoffs & Inbox):**
-  - `TransitionEngine` enforces `IssueKind`, blocks `COMPLETE` on active `PENDING_COORDINATOR_ACK`, requires coordinator role for `ACKNOWLEDGE_ISSUE` & `RECORD_HANDOFF`, protects `EN_ROUTE`+ / onboard passengers (`ONBOARD_PASSENGERS_PROTECTED`), and lists `unresolved_group_ids` on `UNRESOLVED_GROUPS`.
-  - `projections.py` exports `merge_inbox_entries(existing, incoming, cursor, limit)` for logical-key dedup, monotonic revision suppression, reassignment suppression, rejected-plan `None` output, and cursor pagination.
-- **Wire Alignment Proposal:** See `context/raghav/requests/v1-people-wire-alignment.md` for `/v1/sessions/exchange` and `/v1/me/*` reconciliation with `aws/src/api/app.py`.
+### Ready for Ashmeet (`ASHMEET555` / `web/src/main.tsx`, `web/src/shell.tsx`, `contracts/v1/`)
+- **Drop-in `Slots` Integration Ready (`web/src/people/index.ts`):** `DriverPage`, `GuestPage`, and `ArrivalHealth` accept optional props only, verified overflow-free down to `360x640`, `>= 44px` touch targets, full keyboard nav, `role="alert"`/`role="status"` live announcements, and `112/112` EN/HI copy parity.
+- **Note on `origin/main:web/src/main.tsx`:** Still mounts `demoSlots` placeholders; once `web/src/main.tsx` wires `{ DriverPage, GuestPage, ArrivalHealth }`, `tests/browser/tests/t16-three-session-sync.spec.ts` can point directly at `BASE_URL` without changing test code.
+- **Resilience Improvements (`web/src/people/`):** Added synchronous `actionInFlightRef` rapid double-tap locks in `DriverPage.tsx` and `GuestPage.tsx`, `WRONG_GATE` revocation of misleading guest approach banners in `mockApi.ts`, explicit `item.status` display in `ArrivalHealth.tsx`, and four `T06`/`T08` provider fault scenarios (`fault_auth_401`, `fault_rate_limit_429`, `fault_5xx_circuit_open`, `fault_diversion_and_terminal_change`).
 
-### Ready for Ashmeet (`ASHMEET555` / `contracts/v1/` & `web/src/shell.tsx`)
-- **Drop-in `Slots` exports (`web/src/people/index.ts`):** `DriverPage`, `GuestPage`, and `ArrivalHealth` accept optional props only and are ready for `web/src/main.tsx` wiring (`origin/main:web/src/main.tsx` currently uses `demoSlots`).
-- **R5 People Flows & Copy:** Added structured `Report Issue` (`IssueKind`), coordinator ack/handoff banners, `409` manifest diff + explicit review gate, Private Inbox cursor pagination (`Load earlier updates`) + suppressed-message counter, `401`/`403` recovery screens, offline reconnect reconciliation, and 112/112 EN/HI key parity.
-- **Standalone Browser E2E Suite (`tests/browser/`):** Has its own `package.json`, `package-lock.json`, and `playwright.config.ts`. Uses `tests/browser/harness/` when `BASE_URL` is unset and runs against live/integrated URLs via `BASE_URL=... npm --prefix tests/browser test`. All 12 Playwright tests (`T06 UI`, `T09`, `T10`, multi-tab write-order races, mobile `390x844` + keyboard/touch a11y) passed on headless `msedge`.
+### Ready for `goel-raghav` (`Raghav-Code-dt` / Amplify Staging + AWS `/v1` Integration)
+- **T16 Three-Session Sync Command:** Once Amplify preview + `web/src/main.tsx` wiring are live, verify remote staging with:
+  ```powershell
+  $env:BASE_URL = "https://<staging-amplify-url>"
+  # Optional scoped tokens: $env:COORDINATOR_TOKEN, $env:DRIVER_TOKEN, $env:GUEST_TOKEN
+  npm --prefix tests/browser test
+  ```
+- **Local Evidence & Demo Capture Script (`docs/product/r6-browser-evidence.md`):**
+  - Local Playwright suite: `22 passed, 0 failed` on headless `msedge` (`T06`–`T10` & local `T16`). Deployed staging `T16` remains explicitly marked `PENDING_STAGING_DEPLOY` until `BASE_URL` is available.
+  - Demo clips script: `npm --prefix tests/browser run capture:demo` writes the 3 `.webm` demo clips (`01-guest-ready-and-fog-delay.webm`, `02-warm-wait-before-after-arrival.webm`, `03-final-pickup-completed.webm`) into gitignored `tests/browser/artifacts/demo-clips/`.
+  - Wire alignment reference: `context/raghav/requests/v1-people-wire-alignment.md`.

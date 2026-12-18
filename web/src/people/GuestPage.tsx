@@ -52,7 +52,10 @@ const cardStyle: CSSProperties = {
   border: "1px solid #D8D4CA",
   borderRadius: "14px",
   padding: "1.1rem",
+  width: "100%",
   maxWidth: "30rem",
+  boxSizing: "border-box",
+  overflowWrap: "anywhere",
   margin: "0 auto",
   boxShadow: "0 4px 16px rgba(20, 40, 63, 0.06)",
 };
@@ -100,6 +103,7 @@ export function GuestPage({
   const browserOnline = useOnlineStatus();
   const wasOfflineRef = useRef(false);
   const reconcileInFlightRef = useRef(false);
+  const actionInFlightRef = useRef(false);
   const preOfflineSnapshotRef = useRef<{
     revision: number;
     readinessState: ReadinessState;
@@ -277,6 +281,7 @@ export function GuestPage({
     } catch {
       // Ignore transient pagination errors; polling preserves existing items
     } finally {
+      actionInFlightRef.current = false;
       if (mountedRef.current) {
         setInFlight(false);
       }
@@ -284,7 +289,8 @@ export function GuestPage({
   }
 
   async function submitReadiness(status: "READY" | "NEEDS_ASSISTANCE") {
-    if (!session || !view || inFlight || isOffline) return;
+    if (!session || !view || inFlight || actionInFlightRef.current || isOffline) return;
+    actionInFlightRef.current = true;
     setInFlight(true);
     setReconciledAlert(false);
     setReadinessConflict(false);
@@ -312,6 +318,7 @@ export function GuestPage({
         setNetworkOffline(true);
       }
     } finally {
+      actionInFlightRef.current = false;
       if (mountedRef.current) {
         setInFlight(false);
       }
@@ -445,12 +452,14 @@ export function GuestPage({
         <header
           style={{
             display: "flex",
+            flexWrap: "wrap",
             justifyContent: "space-between",
             alignItems: "center",
+            gap: "0.5rem",
             marginBottom: "0.75rem",
           }}
         >
-          <div>
+          <div style={{ minWidth: 0 }}>
             <span
               style={{
                 fontSize: "0.75rem",

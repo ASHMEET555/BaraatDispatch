@@ -63,6 +63,7 @@ interface MockState {
   weddingId: string;
   revision: number;
   scenario: MockScenario;
+  delayAppliedMin?: number;
   offlinePendingReconcile: boolean;
   lastSyncAt: string;
   coordinatorContact: string;
@@ -347,7 +348,11 @@ export class MockPeopleApi implements PeopleTransport {
     if (
       scenario === "normal" ||
       scenario === "manual_override" ||
-      scenario === "race_driver_first"
+      scenario === "race_driver_first" ||
+      scenario === "fault_auth_401" ||
+      scenario === "fault_rate_limit_429" ||
+      scenario === "fault_5xx_circuit_open" ||
+      scenario === "fault_diversion_and_terminal_change"
     ) {
       this.resetMockState();
       this.state.scenario = scenario;
@@ -547,6 +552,56 @@ export class MockPeopleApi implements PeopleTransport {
     return this.projectDriver(run.driverId);
   }
 
+  getCoordinatorSnapshot() {
+    this.syncFromStorage();
+    return {
+      weddingId: this.state.weddingId,
+      revision: this.state.revision,
+      scenario: this.state.scenario,
+      delayAppliedMin: this.state.delayAppliedMin ?? 0,
+      lastSyncAt: this.state.lastSyncAt,
+      runs: Object.values(this.state.runs).map((r) => ({ ...r })),
+      groups: Object.values(this.state.groups).map((g) => ({ ...g })),
+    };
+  }
+
+  simulateDelayProposal(delayMinutes = 45): { revision: number; delayAppliedMin: number } {
+    this.syncFromStorage();
+    this.state.delayAppliedMin = delayMinutes;
+    this.state.revision += 1;
+    const r1 = this.state.runs.R1;
+    const r2 = this.state.runs.R2;
+    if (r1 && !r1.rosterLocked && r1.state !== "EN_ROUTE" && r1.state !== "ARRIVED" && r1.state !== "PICKED_UP") {
+      r1.version += 1;
+      r1.origin = `NDLS · Gate 4 (Fog +${delayMinutes}m)`;
+      this.state.groups.G1.meetingPoint = "Gate 4";
+      // Repaired pooled plan shifts non-priority Mehta (G2) to relief Cab 02 (R2) if still unassigned/assigned
+      if (r1.groupIds.includes("G2") && r2) {
+        r1.groupIds = r1.groupIds.filter((id) => id !== "G2");
+        if (!r2.groupIds.includes("G2")) {
+          r2.groupIds.push("G2");
+        }
+        r2.version += 1;
+        this.state.groups.G2.assignedRunId = "R2";
+        this.state.groups.G2.meetingPoint = "Gate 4";
+      }
+    }
+    for (const gid of ["G1", "G2"]) {
+      this.state.inboxByGroup[gid].unshift({
+        logicalMessageId: `101:rev${this.state.revision}:${gid}:FOG_DELAY`,
+        revision: this.state.revision,
+        changeKind: "GATE_UPDATED",
+        messageKey: "guest.status.wait_indoors",
+        createdAt: new Date().toISOString(),
+        meetingPoint: this.state.groups[gid]?.meetingPoint ?? "Gate 4",
+        approachInstruction: false,
+      });
+    }
+    this.state.lastSyncAt = new Date().toISOString();
+    this.persistToStorage();
+    return { revision: this.state.revision, delayAppliedMin: delayMinutes };
+  }
+
   reconcileAfterOffline(): void {
     this.syncFromStorage();
     if (!this.state.offlinePendingReconcile) return;
@@ -685,8 +740,12 @@ export class MockPeopleApi implements PeopleTransport {
       });
     }
     const run = this.state.runs[g.assignedRunId];
+    const wrongGatePending = Boolean(
+      run && run.issueKind === "WRONG_GATE" && run.issueStatus === "PENDING_COORDINATOR_ACK"
+    );
     const driverArrivedHere =
       Boolean(run) &&
+      !wrongGatePending &&
       run.state === "ARRIVED" &&
       run.meetingPointConfirmed === g.meetingPoint;
 
@@ -946,6 +1005,29 @@ export class MockPeopleApi implements PeopleTransport {
         body.handoffNote?.trim() ||
         `Onboard groups protected: ${run.boardedGroupIds.join(", ") || "none"}`;
       run.coordinatorAckRequired = true;
+      if (kind === "WRONG_GATE") {
+        // Clear misleading wrong-gate arrival confirmation & suppress old guest approach instructions
+        run.meetingPointConfirmed = null;
+        for (const gid of run.groupIds) {
+          const g = this.state.groups[gid];
+          if (g && g.readinessState === "VEHICLE_AT_MEETING_POINT") {
+            g.readinessState = "READY_FOR_PICKUP";
+          }
+          this.state.inboxByGroup[gid] = (this.state.inboxByGroup[gid] ?? []).map((entry) =>
+            entry.changeKind === "DRIVER_ARRIVED" || entry.approachInstruction
+              ? { ...entry, suppressed: true, approachInstruction: false, meetingPoint: null }
+              : entry
+          );
+          this.state.inboxByGroup[gid].unshift({
+            logicalMessageId: `101:rev${this.state.revision + 1}:${gid}:WRONG_GATE`,
+            revision: this.state.revision + 1,
+            changeKind: "GATE_UPDATED",
+            messageKey: "guest.status.wait_indoors",
+            createdAt: new Date().toISOString(),
+            approachInstruction: false,
+          });
+        }
+      }
     } else {
       throw new PeopleApiError({
         statusCode: 422,
@@ -1045,61 +1127,159 @@ export class MockPeopleApi implements PeopleTransport {
   ): Promise<ArrivalHealthItem[]> {
     this.checkSignal(options);
     this.syncFromStorage();
-    const manual = this.state.scenario === "manual_override";
-    const stale = this.state.scenario === "offline" || this.state.offlinePendingReconcile;
-    return [
-      {
-        arrivalId: "T1",
-        mode: "TRAIN",
-        source: "MOCK_TRAIN_API",
-        providerName: "railradar",
-        state: stale ? "DEGRADED" : "MOCK_ONLY",
-        serviceNumber: "12301 · Rajdhani (Mehta)",
-        status: "DELAYED",
-        reliability: stale ? "STALE" : "MEDIUM",
-        ageMinutes: stale ? 42 : 4,
-        etaIso: "2026-12-19T05:45:00+05:30",
-        earliestIso: "2026-12-19T05:35:00+05:30",
-        latestIso: "2026-12-19T05:55:00+05:30",
-        isHeuristic: true,
-        retryAfterSec: null,
-        quotaRemaining: 498,
-        feedConflict: false,
-        manualRecoveryRecommended: stale,
-        manualOverride: manual
-          ? {
-              reason: "Station master confirmed platform 4",
-              expiresAt: "2026-12-19T06:15:00+05:30",
-              estimatedAt: "2026-12-19T05:45:00+05:30",
-            }
-          : null,
+    const sc = this.state.scenario;
+    const manual = sc === "manual_override";
+    const stale = sc === "offline" || this.state.offlinePendingReconcile;
+    const fogDelay = (this.state.delayAppliedMin ?? 0) > 0;
+
+    let trainItem: ArrivalHealthItem = {
+      arrivalId: "T1",
+      mode: "TRAIN",
+      source: "MOCK_TRAIN_API",
+      providerName: "railradar",
+      state: stale ? "DEGRADED" : fogDelay ? "DEGRADED" : "MOCK_ONLY",
+      serviceNumber: "12301 · Rajdhani (Mehta)",
+      status: fogDelay ? `DELAYED +${this.state.delayAppliedMin}m (Fog)` : "DELAYED",
+      reliability: stale ? "STALE" : "MEDIUM",
+      ageMinutes: stale ? 42 : 4,
+      etaIso: fogDelay ? "2026-12-19T06:30:00+05:30" : "2026-12-19T05:45:00+05:30",
+      earliestIso: fogDelay ? "2026-12-19T06:20:00+05:30" : "2026-12-19T05:35:00+05:30",
+      latestIso: fogDelay ? "2026-12-19T06:40:00+05:30" : "2026-12-19T05:55:00+05:30",
+      isHeuristic: true,
+      retryAfterSec: null,
+      quotaRemaining: 498,
+      feedConflict: false,
+      manualRecoveryRecommended: stale,
+      manualOverride: manual
+        ? {
+            reason: "Station master confirmed platform 4",
+            expiresAt: "2026-12-19T06:15:00+05:30",
+            estimatedAt: "2026-12-19T05:45:00+05:30",
+          }
+        : null,
+      healthy: true,
+      isMock: true,
+    };
+
+    let flightItem: ArrivalHealthItem = {
+      arrivalId: "F1",
+      mode: "FLIGHT",
+      source: "MOCK_FLIGHT_API",
+      providerName: "aviationstack",
+      state: stale ? "RATE_LIMITED" : "MOCK_ONLY",
+      serviceNumber: "AI-801 · DEL T3 (Kapoor)",
+      status: stale ? "UNKNOWN" : "DELAYED",
+      reliability: stale ? "UNKNOWN" : "HIGH",
+      ageMinutes: stale ? null : 2,
+      etaIso: stale ? null : "2026-12-19T05:50:00+05:30",
+      earliestIso: stale ? null : "2026-12-19T05:44:00+05:30",
+      latestIso: stale ? null : "2026-12-19T05:56:00+05:30",
+      isHeuristic: true,
+      retryAfterSec: stale ? 60 : null,
+      quotaRemaining: stale ? 0 : 88,
+      feedConflict: false,
+      manualRecoveryRecommended: stale,
+      manualOverride: null,
+      healthy: !stale,
+      errorMessage: stale ? "Flight feed rate-limited; train feed remains active." : null,
+      isMock: true,
+    };
+
+    if (sc === "fault_auth_401") {
+      trainItem = {
+        ...trainItem,
+        state: "AUTH_ERROR",
+        status: "UNKNOWN",
+        reliability: "UNKNOWN",
+        etaIso: null,
+        earliestIso: null,
+        latestIso: null,
+        quotaRemaining: null,
+        manualRecoveryRecommended: true,
+        healthy: false,
+        errorMessage: "Train API credentials invalid or expired (401); check Secret Manager.",
+      };
+      flightItem = {
+        ...flightItem,
+        state: "HEALTHY",
         healthy: true,
-        isMock: true,
-      },
-      {
-        arrivalId: "F1",
-        mode: "FLIGHT",
-        source: "MOCK_FLIGHT_API",
-        providerName: "aviationstack",
-        state: stale ? "RATE_LIMITED" : "MOCK_ONLY",
-        serviceNumber: "AI-801 · DEL T3 (Kapoor)",
-        status: stale ? "UNKNOWN" : "DELAYED",
-        reliability: stale ? "UNKNOWN" : "HIGH",
-        ageMinutes: stale ? null : 2,
-        etaIso: stale ? null : "2026-12-19T05:50:00+05:30",
-        earliestIso: stale ? null : "2026-12-19T05:44:00+05:30",
-        latestIso: stale ? null : "2026-12-19T05:56:00+05:30",
-        isHeuristic: true,
-        retryAfterSec: stale ? 60 : null,
-        quotaRemaining: stale ? 0 : 88,
-        feedConflict: false,
-        manualRecoveryRecommended: stale,
-        manualOverride: null,
-        healthy: !stale,
-        errorMessage: stale ? "Flight feed rate-limited; train feed remains active." : null,
-        isMock: true,
-      },
-    ];
+      };
+    } else if (sc === "fault_rate_limit_429") {
+      trainItem = {
+        ...trainItem,
+        state: "HEALTHY",
+        reliability: "HIGH",
+        ageMinutes: 2,
+        quotaRemaining: 495,
+        healthy: true,
+      };
+      flightItem = {
+        ...flightItem,
+        state: "RATE_LIMITED",
+        status: "UNKNOWN",
+        reliability: "UNKNOWN",
+        ageMinutes: null,
+        etaIso: null,
+        earliestIso: null,
+        latestIso: null,
+        retryAfterSec: 120,
+        quotaRemaining: 0,
+        manualRecoveryRecommended: true,
+        healthy: false,
+        errorMessage: "Flight provider rate limit reached (429); cooling down for 120s.",
+      };
+    } else if (sc === "fault_5xx_circuit_open") {
+      trainItem = {
+        ...trainItem,
+        state: "CIRCUIT_OPEN",
+        status: "UNKNOWN",
+        reliability: "UNKNOWN",
+        etaIso: null,
+        earliestIso: null,
+        latestIso: null,
+        retryAfterSec: 90,
+        manualRecoveryRecommended: true,
+        healthy: false,
+        errorMessage: "Train upstream 503 timeout threshold exceeded; circuit breaker open.",
+      };
+      flightItem = {
+        ...flightItem,
+        state: "HEALTHY",
+        reliability: "HIGH",
+        ageMinutes: 3,
+        quotaRemaining: 85,
+        healthy: true,
+      };
+    } else if (sc === "fault_diversion_and_terminal_change") {
+      trainItem = {
+        ...trainItem,
+        state: "HEALTHY",
+        reliability: "HIGH",
+        ageMinutes: 2,
+        quotaRemaining: 497,
+        healthy: true,
+      };
+      flightItem = {
+        ...flightItem,
+        state: "DEGRADED",
+        status: "DIVERTED · Terminal changed T3 -> T2",
+        reliability: "LOW",
+        ageMinutes: 5,
+        etaIso: "2026-12-19T06:25:00+05:30",
+        earliestIso: "2026-12-19T06:15:00+05:30",
+        latestIso: "2026-12-19T06:35:00+05:30",
+        feedConflict: true,
+        manualRecoveryRecommended: true,
+        manualOverride: {
+          reason: "Diversion confirmed; shifted to DEL Terminal 2 (not arrived)",
+          expiresAt: "2026-12-19T07:15:00+05:30",
+          estimatedAt: "2026-12-19T06:25:00+05:30",
+        },
+        healthy: true,
+      };
+    }
+
+    return [trainItem, flightItem];
   }
 }
 

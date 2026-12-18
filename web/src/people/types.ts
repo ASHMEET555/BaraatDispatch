@@ -60,7 +60,11 @@ export type MockScenario =
   | "pooled_partial_no_show"
   | "guest_wrong_scope_403"
   | "session_expired_401"
-  | "reassigned_suppress_old_inbox";
+  | "reassigned_suppress_old_inbox"
+  | "fault_auth_401"
+  | "fault_rate_limit_429"
+  | "fault_5xx_circuit_open"
+  | "fault_diversion_and_terminal_change";
 
 export type SourceHealthState =
   | "HEALTHY"

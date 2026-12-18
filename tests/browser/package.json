@@ -6,7 +6,8 @@
   "scripts": {
     "harness": "vite --config vite.config.ts --port 4173 --strictPort",
     "test": "playwright test",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "capture:demo": "node scripts/capture-demo.mjs"
   },
   "devDependencies": {
     "@playwright/test": "^1.52.0",
