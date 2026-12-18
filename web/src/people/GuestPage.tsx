@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   PeopleApiError,
+  type PollOutcome,
   createIdempotencyKey,
   extractAndStripInvitationToken,
   isAbortError,
@@ -24,6 +25,7 @@ export interface GuestPageProps {
   transport?: PeopleTransport;
   initialLocale?: Locale;
   initialToken?: string;
+  coordinatorContact?: string;
 }
 
 const PALETTE = {
@@ -86,6 +88,7 @@ export function GuestPage({
   transport = defaultMockPeopleClient,
   initialLocale = "en",
   initialToken,
+  coordinatorContact,
 }: GuestPageProps = {}) {
   const [locale, setLocale] = useState<Locale>(initialLocale);
   const [session, setSession] = useState<ScopedSession | null>(null);
@@ -104,6 +107,7 @@ export function GuestPage({
   const wasOfflineRef = useRef(false);
   const reconcileInFlightRef = useRef(false);
   const actionInFlightRef = useRef(false);
+  const tokenRef = useRef<string | null>(initialToken ?? null);
   const preOfflineSnapshotRef = useRef<{
     revision: number;
     readinessState: ReadinessState;
@@ -150,8 +154,10 @@ export function GuestPage({
           }
         }
 
-        const stripped = extractAndStripInvitationToken();
-        const token = initialToken ?? stripped ?? (isMockTransport ? "gst-g1" : "");
+        if (!tokenRef.current) {
+          tokenRef.current = initialToken ?? extractAndStripInvitationToken();
+        }
+        const token = tokenRef.current ?? (isMockTransport ? "gst-g1" : "");
         if (!token) {
           if (mountedRef.current) {
             setAuthError({ code: 401, message: "Session expired" });
@@ -196,7 +202,7 @@ export function GuestPage({
   }, [bootstrap]);
 
   const refreshAndReconcile = useCallback(
-    async (signal?: AbortSignal, allowMockReconcile = false): Promise<boolean> => {
+    async (signal?: AbortSignal, allowMockReconcile = false): Promise<PollOutcome> => {
       if (!session || reconcileInFlightRef.current) return true;
       reconcileInFlightRef.current = true;
       try {
@@ -245,7 +251,9 @@ export function GuestPage({
           return false;
         }
         setNetworkOffline(true);
-        return false;
+        return err instanceof PeopleApiError && err.retryAfterSec
+          ? { ok: false, retryAfterMs: err.retryAfterSec * 1000 }
+          : false;
       } finally {
         reconcileInFlightRef.current = false;
       }
@@ -348,6 +356,8 @@ export function GuestPage({
 
   if (authError) {
     const expired = authError.code === 401;
+    const fallbackContact =
+      coordinatorContact ?? view?.coordinatorContact ?? (isMockTransport ? "+91-98000-00101" : null);
     return (
       <main
         className="min-h-screen p-4"
@@ -357,27 +367,53 @@ export function GuestPage({
           <h1 style={{ fontSize: "1.25rem", fontWeight: 700, marginBottom: "0.5rem" }}>
             {t(locale, expired ? "common.expiredTitle" : "common.forbiddenTitle")}
           </h1>
-          <p style={{ marginBottom: "1rem", lineHeight: 1.5 }}>
+          <p style={{ marginBottom: "0.75rem", lineHeight: 1.5 }}>
             {t(locale, expired ? "common.expiredBody" : "common.forbiddenBody")}
           </p>
-          {isMockTransport && (
-            <button
-              type="button"
-              className="min-h-[44px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
-              onClick={() => handleScenarioChange("normal")}
-              style={{
-                background: PALETTE.navy,
-                color: "#FFFFFF",
-                minHeight: "44px",
-                padding: "0.65rem 1rem",
-                borderRadius: "8px",
-                border: "none",
-                cursor: "pointer",
-              }}
-            >
-              {t(locale, "common.resetMock")}
-            </button>
-          )}
+          <p style={{ marginBottom: "0.9rem", fontSize: "0.9rem", color: "#334E68" }}>
+            {t(locale, "guest.contactHelp")}
+          </p>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "0.6rem" }}>
+            {fallbackContact && (
+              <a
+                href={`tel:${fallbackContact}`}
+                className="min-h-[44px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+                style={{
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  minHeight: "44px",
+                  textDecoration: "none",
+                  background: "#FFFFFF",
+                  color: PALETTE.navy,
+                  border: `1px solid ${PALETTE.navy}`,
+                  borderRadius: "8px",
+                  padding: "0.6rem 0.9rem",
+                  fontWeight: 600,
+                }}
+              >
+                {t(locale, "guest.callCoordinator")}
+              </a>
+            )}
+            {isMockTransport && (
+              <button
+                type="button"
+                className="min-h-[44px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+                onClick={() => handleScenarioChange("normal")}
+                style={{
+                  background: PALETTE.navy,
+                  color: "#FFFFFF",
+                  minHeight: "44px",
+                  padding: "0.65rem 1rem",
+                  borderRadius: "8px",
+                  border: "none",
+                  cursor: "pointer",
+                }}
+              >
+                {t(locale, "common.resetMock")}
+              </button>
+            )}
+          </div>
         </section>
       </main>
     );
@@ -479,18 +515,18 @@ export function GuestPage({
           </div>
 
           <div style={{ display: "flex", gap: "0.4rem", alignItems: "center" }}>
-            {view?.isMock && (
+            {view && (
               <span
                 style={{
-                  background: "#EFE7D6",
-                  color: PALETTE.navy,
+                  background: view.isMock ? "#EFE7D6" : "#E8F5F0",
+                  color: view.isMock ? PALETTE.navy : PALETTE.emerald,
                   fontSize: "0.7rem",
                   fontWeight: 700,
                   padding: "0.2rem 0.45rem",
                   borderRadius: "999px",
                 }}
               >
-                {t(locale, "common.mockBadge")}
+                {t(locale, view.isMock ? "common.mockBadge" : "common.liveBadge")}
               </span>
             )}
             <button
@@ -770,7 +806,7 @@ export function GuestPage({
             </button>
 
             <a
-              href={`tel:${view?.coordinatorContact ?? ""}`}
+              href={`tel:${coordinatorContact ?? view?.coordinatorContact ?? ""}`}
               className="min-h-[44px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
               style={{
                 flex: 1,

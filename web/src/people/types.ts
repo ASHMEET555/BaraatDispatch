@@ -221,6 +221,7 @@ export interface PeopleErrorShape {
   code: string;
   message: string;
   retryable: boolean;
+  retryAfterSec?: number;
   currentRevision?: number;
   traceId?: string;
 }

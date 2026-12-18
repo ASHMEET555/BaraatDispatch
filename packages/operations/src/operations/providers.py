@@ -604,6 +604,8 @@ def _map_railradar_status(raw_status: Any, *, skipped: bool = False) -> ArrivalS
         "CANCELLED": ArrivalStatus.CANCELLED,
         "PARTIAL_CANCELLED": ArrivalStatus.CANCELLED,
         "PARTIALLY_CANCELLED": ArrivalStatus.CANCELLED,
+        "PARTIAL_SOURCE": ArrivalStatus.CANCELLED,
+        "PARTIAL_DESTINATION": ArrivalStatus.CANCELLED,
         "DIVERTED": ArrivalStatus.DIVERTED,
         "RESCHEDULED": ArrivalStatus.RESCHEDULED,
         "SKIPPED": ArrivalStatus.SKIPPED_STOP,
@@ -632,7 +634,7 @@ def _extract_railradar_exception_status(exceptions: Any) -> tuple[ArrivalStatus 
             }
         )
         if exc_status is None:
-            if "CANCEL" in raw_type:
+            if "CANCEL" in raw_type or raw_type in ("PARTIAL_SOURCE", "PARTIAL_DESTINATION"):
                 exc_status = ArrivalStatus.CANCELLED
             elif "DIVERT" in raw_type:
                 exc_status = ArrivalStatus.DIVERTED
@@ -1001,7 +1003,11 @@ def _parse_aviationstack_payload(
     scheduled_at, sched_norm = _normalize_aviationstack_dt(arrival.get("scheduled"), arrival_tz)
     estimated_at, est_norm = _normalize_aviationstack_dt(arrival.get("estimated"), arrival_tz)
     actual_at, act_norm = _normalize_aviationstack_dt(arrival.get("actual"), arrival_tz)
-    observed_at = _parse_dt(row.get("observed_at") or arrival.get("observed_at"))
+    # live.updated from Aviationstack is true UTC; never re-tag it with airport local tz
+    live_info = row.get("live") if isinstance(row.get("live"), dict) else {}
+    observed_at = _parse_dt(
+        live_info.get("updated") or row.get("observed_at") or arrival.get("observed_at")
+    )
     status, landed_only = _map_aviationstack_status(row.get("flight_status"))
     is_mock = bool(data.get("isMock", row.get("isMock", False)))
     source = str(data.get("source") or ("MOCK_FLIGHT_API" if is_mock else "AVIATIONSTACK"))
@@ -1089,7 +1095,7 @@ def fetch_train(
     if query.stop_sequence is not None:
         params["stopSequence"] = query.stop_sequence
 
-    url = f"{base_url.rstrip('/')}/v1/trains/{urllib.parse.quote(query.service_number)}/live"
+    url = f"{base_url.rstrip('/')}/v1/trains/{urllib.parse.quote(query.service_number, safe='')}/live"
     data, rl_headers, fault = _execute_with_resilience(
         provider_name="TRAIN_ADAPTER",
         url=url,

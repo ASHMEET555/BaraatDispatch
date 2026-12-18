@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   PeopleApiError,
+  type PollOutcome,
   createIdempotencyKey,
   extractAndStripInvitationToken,
   isAbortError,
@@ -101,6 +102,7 @@ export function DriverPage({
   const wasOfflineRef = useRef(false);
   const reconcileInFlightRef = useRef(false);
   const actionInFlightRef = useRef(false);
+  const tokenRef = useRef<string | null>(initialToken ?? null);
   const preOfflineSnapshotRef = useRef<{
     revision: number;
     runVersion: number | null;
@@ -147,8 +149,10 @@ export function DriverPage({
           }
         }
 
-        const stripped = extractAndStripInvitationToken();
-        const token = initialToken ?? stripped ?? (isMockTransport ? "drv-d1" : "");
+        if (!tokenRef.current) {
+          tokenRef.current = initialToken ?? extractAndStripInvitationToken();
+        }
+        const token = tokenRef.current ?? (isMockTransport ? "drv-d1" : "");
         if (!token) {
           if (mountedRef.current) {
             setAuthError({ code: 401, message: "Session expired" });
@@ -188,7 +192,7 @@ export function DriverPage({
   }, [bootstrap]);
 
   const refreshAndReconcile = useCallback(
-    async (signal?: AbortSignal, allowMockReconcile = false): Promise<boolean> => {
+    async (signal?: AbortSignal, allowMockReconcile = false): Promise<PollOutcome> => {
       if (!session || reconcileInFlightRef.current) return true;
       reconcileInFlightRef.current = true;
       try {
@@ -231,7 +235,9 @@ export function DriverPage({
             return false;
           }
           setNetworkOffline(true);
-          return false;
+          return err.retryAfterSec
+            ? { ok: false, retryAfterMs: err.retryAfterSec * 1000 }
+            : false;
         }
         setNetworkOffline(true);
         return false;
@@ -491,18 +497,18 @@ export function DriverPage({
           </div>
 
           <div style={{ display: "flex", gap: "0.4rem", alignItems: "center" }}>
-            {view?.isMock && (
+            {view && (
               <span
                 style={{
-                  background: "#EFE7D6",
-                  color: PALETTE.navy,
+                  background: view.isMock ? "#EFE7D6" : "#E8F5F0",
+                  color: view.isMock ? PALETTE.navy : PALETTE.emerald,
                   fontSize: "0.7rem",
                   fontWeight: 700,
                   padding: "0.2rem 0.45rem",
                   borderRadius: "999px",
                 }}
               >
-                {t(locale, "common.mockBadge")}
+                {t(locale, view.isMock ? "common.mockBadge" : "common.liveBadge")}
               </span>
             )}
             <button

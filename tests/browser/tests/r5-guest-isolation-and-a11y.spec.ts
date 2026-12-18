@@ -18,18 +18,26 @@ test.describe("R5 Guest Isolation, Inbox Suppression, Recovery & Mobile A11y (T1
     expect(bodyText).not.toContain("Cab 02");
     expect(bodyText).not.toContain("Cab 03");
 
-    // 403 wrong scope recovery screen
+    // 403 wrong scope recovery screen (with coordinator contact fallback & zero cross-family names)
     await page.goto("/guest?scenario=guest_wrong_scope_403");
     await expect(page.getByRole("heading", { name: "Access restricted" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Call coordinator" })).toHaveAttribute(
+      "href",
+      "tel:+91-98000-00101"
+    );
     const deniedText = await page.locator("body").innerText();
     expect(deniedText).not.toContain("Sharma");
     expect(deniedText).not.toContain("Mehta");
     expect(deniedText).not.toContain("Kapoor");
     expect(deniedText).not.toContain("Gill");
 
-    // 401 expired session recovery screen
+    // 401 expired session recovery screen (with coordinator contact fallback & zero cross-family names)
     await page.goto("/guest?scenario=session_expired_401");
     await expect(page.getByRole("heading", { name: "Session expired" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Call coordinator" })).toHaveAttribute(
+      "href",
+      "tel:+91-98000-00101"
+    );
     await expect(
       page.getByText("Your private pickup link has expired. Ask the wedding coordinator for a fresh invitation link.")
     ).toBeVisible();

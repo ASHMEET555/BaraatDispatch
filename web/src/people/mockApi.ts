@@ -287,31 +287,32 @@ function nextLegalActionForRun(run: MockRunRecord): DriverAction | null {
 export class MockPeopleApi implements PeopleTransport {
   private state: MockState = buildInitialG1State();
   private channel: BroadcastChannel | null = null;
+  private bridgeAttached = false;
 
-  constructor() {
-    this.syncFromStorage();
-    if (typeof window !== "undefined") {
-      try {
-        if ("BroadcastChannel" in window) {
-          this.channel = new BroadcastChannel(CHANNEL_NAME);
-          this.channel.onmessage = () => {
-            this.syncFromStorage();
-          };
-        }
-        window.addEventListener("storage", (evt) => {
-          if (evt.key === STORAGE_KEY) {
-            this.syncFromStorage();
-          }
-        });
-      } catch {
-        // Ignore restricted storage contexts
+  private ensureBrowserBridge(): void {
+    if (this.bridgeAttached || typeof window === "undefined") return;
+    this.bridgeAttached = true;
+    try {
+      if ("BroadcastChannel" in window) {
+        this.channel = new BroadcastChannel(CHANNEL_NAME);
+        this.channel.onmessage = () => {
+          this.syncFromStorage();
+        };
       }
-      (window as unknown as Record<string, unknown>).__baraatMock = this;
+      window.addEventListener("storage", (evt) => {
+        if (evt.key === STORAGE_KEY) {
+          this.syncFromStorage();
+        }
+      });
+    } catch {
+      // Ignore restricted storage contexts
     }
+    (window as unknown as Record<string, unknown>).__baraatMock = this;
   }
 
   private syncFromStorage(): void {
     if (typeof window === "undefined") return;
+    this.ensureBrowserBridge();
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY);
       if (!raw) return;
@@ -326,6 +327,7 @@ export class MockPeopleApi implements PeopleTransport {
 
   private persistToStorage(): void {
     if (typeof window === "undefined") return;
+    this.ensureBrowserBridge();
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(this.state));
       this.channel?.postMessage({ revision: this.state.revision });

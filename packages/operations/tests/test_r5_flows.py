@@ -436,3 +436,118 @@ def test_inbox_dedup_stale_rejection_reassignment_suppression_and_rejected_plan(
     assert page2["items"][0].suppressed is True
     assert page2["items"][0].payload["approachInstruction"] is False
     assert page2["items"][0].payload["meetingPoint"] is None
+
+
+def test_aviationstack_live_updated_stays_utc_while_arrival_converts_local_tz():
+    from operations import FrozenClock, HttpResponse, MockHttpClient, fetch_flight
+    from operations.models import ArrivalQuery, Mode
+
+    clock = FrozenClock(datetime(2026, 12, 19, 0, 20, tzinfo=timezone.utc))
+    payload = {
+        "data": [
+            {
+                "flight_date": "2026-12-19",
+                "flight_status": "active",
+                "arrival": {
+                    "iata": "DEL",
+                    "timezone": "Asia/Kolkata",
+                    "scheduled": "2026-12-19T05:30:00+00:00",
+                    "estimated": "2026-12-19T05:50:00+00:00",
+                    "actual": None,
+                },
+                "flight": {"iata": "6E246", "number": "246", "codeshared": None},
+                "live": {"updated": "2026-12-19T00:15:00+00:00"},
+            }
+        ]
+    }
+    res = fetch_flight(
+        ArrivalQuery("101", "F-LIVE", Mode.FLIGHT, "6E246", "2026-12-19", "DEL"),
+        MockHttpClient([HttpResponse(status_code=200, body=payload)]),
+        clock=clock,
+    )
+    assert res.ok and res.observation is not None
+    # live.updated remains UTC (+00:00), whereas arrival.scheduled/estimated normalize to +05:30
+    assert res.observation.observed_at is not None
+    assert res.observation.observed_at.utcoffset() == timedelta(0)
+    assert res.observation.scheduled_at is not None
+    assert res.observation.scheduled_at.utcoffset() == IST.utcoffset(None)
+    assert res.observation.estimated_at is not None
+    assert res.observation.estimated_at.hour == 5
+    assert res.observation.estimated_at.utcoffset() == IST.utcoffset(None)
+
+
+def test_railradar_url_encoding_and_full_exception_taxonomy():
+    from operations import FrozenClock, HttpResponse, fetch_train
+    from operations.models import ArrivalQuery, ArrivalStatus, Mode
+
+    seen_urls: list[str] = []
+
+    class CapturingClient:
+        def __init__(self, exc_type: str):
+            self.exc_type = exc_type
+
+        def get(self, url, *, headers=None, params=None, timeout_s=3.0):
+            seen_urls.append(url)
+            return HttpResponse(
+                status_code=200,
+                body={
+                    "success": True,
+                    "data": {
+                        "trainNumber": "7-SPL 1/A",
+                        "originServiceDate": "2026-12-19",
+                        "stationCode": "NDLS",
+                        "scheduledAt": "2026-12-19T05:00:00+05:30",
+                        "exceptions": [{"type": self.exc_type, "reason": "Winter disruption"}],
+                    },
+                },
+            )
+
+    expected = {
+        "cancelled": ArrivalStatus.CANCELLED,
+        "rescheduled": ArrivalStatus.RESCHEDULED,
+        "diverted": ArrivalStatus.DIVERTED,
+        "partially_cancelled": ArrivalStatus.CANCELLED,
+        "partial_source": ArrivalStatus.CANCELLED,
+        "partial_destination": ArrivalStatus.CANCELLED,
+        "skipped_stop": ArrivalStatus.SKIPPED_STOP,
+    }
+    clock = FrozenClock(datetime(2026, 12, 19, 4, 0, tzinfo=IST))
+    for exc_type, want_status in expected.items():
+        res = fetch_train(
+            ArrivalQuery("101", f"T-{exc_type}", Mode.TRAIN, "7-SPL 1/A", "2026-12-19", "NDLS"),
+            CapturingClient(exc_type),
+            clock=clock,
+        )
+        assert res.ok and res.observation is not None
+        assert res.observation.status == want_status
+    assert seen_urls[0].endswith("/v1/trains/7-SPL%201%2FA/live")
+
+
+def test_normalize_widens_window_with_weather_uncertainty_min():
+    from operations import FreshnessPolicy, FrozenClock, normalize
+    from operations.models import ArrivalObservation, ArrivalStatus, Mode
+
+    obs = ArrivalObservation(
+        arrival_id="T1",
+        mode=Mode.TRAIN,
+        source="RAILRADAR",
+        service_number="12301",
+        service_date="2026-12-19",
+        destination="NDLS",
+        scheduled_at=datetime(2026, 12, 19, 5, 0, tzinfo=IST),
+        estimated_at=datetime(2026, 12, 19, 5, 20, tzinfo=IST),
+        actual_at=None,
+        status=ArrivalStatus.DELAYED,
+        observed_at=datetime(2026, 12, 19, 4, 52, tzinfo=IST),
+        received_at=datetime(2026, 12, 19, 5, 0, tzinfo=IST),
+    )
+    policy = FreshnessPolicy(u_base_min=5.0, alpha_age=0.25, beta_fog=0.0, fog_severity=0.0)
+    clock = FrozenClock(datetime(2026, 12, 19, 5, 0, tzinfo=IST))  # age = 8 min
+
+    base = normalize(obs, None, policy, clock=clock)
+    foggy = normalize(obs, None, policy, clock=clock, weather_uncertainty_min=12.0)
+    assert base.readiness is not None and foggy.readiness is not None
+    assert base.readiness.window.uncertainty_min == 7.0
+    assert foggy.readiness.window.uncertainty_min == 19.0
+    assert foggy.readiness.window.earliest < base.readiness.window.earliest
+    assert foggy.readiness.window.latest > base.readiness.window.latest

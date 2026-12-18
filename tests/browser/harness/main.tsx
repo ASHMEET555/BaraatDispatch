@@ -4,6 +4,7 @@ import {
   ArrivalHealth,
   DriverPage,
   GuestPage,
+  createHttpPeopleClient,
   defaultMockPeopleClient,
   type MockScenario,
 } from "../../../web/src/people/index";
@@ -286,8 +287,13 @@ function CoordinatorMiniPane() {
   );
 }
 
+const LIVE_PROBE_HTTP_CLIENT = createHttpPeopleClient("http://127.0.0.1:4173/mock-remote");
+
 function HarnessApp() {
   const path = window.location.pathname;
+  if (path.startsWith("/live-client-driver")) {
+    return <DriverPage transport={LIVE_PROBE_HTTP_CLIENT} />;
+  }
   if (path.startsWith("/driver")) {
     return <DriverPage />;
   }
