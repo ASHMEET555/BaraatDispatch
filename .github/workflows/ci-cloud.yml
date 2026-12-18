@@ -1,0 +1,35 @@
+name: Cloud CI & Ownership Check
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [dev/goel-raghav]
+
+jobs:
+  cloud-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install boto3 for unit tests
+        run: pip install boto3
+      - name: Run AWS unit tests
+        run: python -m unittest discover -s aws/tests -v
+      - name: Validate SAM template
+        uses: aws-actions/setup-sam@v2
+      - run: sam validate -t aws/template.yaml --region ap-southeast-2
+
+  changed-paths-advisory:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Report changed paths by owner lane
+        run: |
+          echo "Changed files against origin/main:"
+          git diff --name-only origin/main...HEAD

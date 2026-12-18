@@ -1,13 +1,15 @@
 # Handoff — goel-raghav (`Raghav-Code-dt`)
 
-## C5 DynamoDB Streams, Recipient Deduplication, Tracing & Race Barrier (2026-12-18 20:03 IST)
+## C6 Cloud Contention, T11–T15, Alarms & Audit (2026-12-18 20:30 IST)
 
-- **Branch / Base SHA:** `dev/goel-raghav` (base `d9b2b84`)
+- **Branch / Base SHA:** `dev/goel-raghav` (base `d2564b0`)
 - **Region / Stack:** `ap-southeast-2` / `baraat-dispatch-staging` (`UPDATE_COMPLETE`)
-- **New Resources:**
-  - `NotificationFunction` (`baraat-dispatch-notifier-staging`) subscribed to `DispatchTable` Streams (`OUTBOX#` INSERT filter, `ReportBatchItemFailures`, 3 retries)
-  - `NotificationDlq` (`baraat-dispatch-notifier-dlq-staging`)
-- **Verified Live:**
-  - `POST /v1/weddings/101/events` (`rev=2`) → DynamoDB Stream → `NotificationFunction` → `GET /v1/me/inbox` (`G2` received 1 `REASSIGNMENT` message for `rev=2`).
-  - `POST /v1/weddings/101/simulations`: `pause_planner` (auto-expires ≤30s), `resume_planner`, `reset` (`sessionGeneration` incremented). Non-demo weddings return `403 DEMO_ONLY_FORBIDDEN`.
-  - `WED#101` re-seeded cleanly to `revision: 1`.
+- **Alarms & DLQ Audit:**
+  - `baraat-dispatch-api-errors-staging`: `OK`
+  - `baraat-dispatch-planner-errors-staging`: `OK`
+  - `baraat-dispatch-notifier-dlq-staging`: `OK` (`ApproximateNumberOfMessages: 0`)
+- **Measured Cloud Results (`aws/scripts/run_c6_suite.py`):**
+  - `T11`–`T15`: `5/5` passed (`T11`, `T12`, `T13`, `T14`, `T15` all `true`)
+  - Contention (`100` trials, seed `20261219`): `100/100` passed (`driver_200=96`, `event_200=100`, `driver_409=4`, zero 5xx)
+  - Latencies: `cold_p50=689.14 ms`, `cold_p95=1585.49 ms`, `warm_p50=709.44 ms`, `warm_p95=1168.41 ms`, `mean=787.81 ms`
+  - Evidence saved in `context/goel-raghav/evidence/c6-results.json`

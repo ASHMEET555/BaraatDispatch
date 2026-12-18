@@ -1,0 +1,28 @@
+{
+  "sha": "d2564b0",
+  "seed": 20261219,
+  "region": "ap-southeast-2",
+  "tests": {
+    "T11": true,
+    "T12": true,
+    "T13": true,
+    "T14": true,
+    "T15": true
+  },
+  "contention": {
+    "trials": 1,
+    "passed": 1,
+    "conflicts": 0,
+    "outcomes": {
+      "driver_200": 1,
+      "event_200": 1,
+      "driver_409": 0,
+      "event_409": 0
+    },
+    "cold_p50_ms": 615.34,
+    "cold_p95_ms": 840.49,
+    "warm_p50_ms": 0.0,
+    "warm_p95_ms": 0.0,
+    "mean_ms": 727.91
+  }
+}
