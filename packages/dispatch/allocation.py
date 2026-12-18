@@ -55,11 +55,26 @@ def indexes(board):
     return tables, errors
 
 
+def validate_board(board):
+    errors = []
+    if type(board.get("schemaVersion")) is not int or board["schemaVersion"] != 1:
+        errors.append("schemaVersion: expected 1")
+    for field in ("weddingId", "timezone", "origin", "destination"):
+        if not isinstance(board.get(field), str) or not board[field].strip():
+            errors.append(f"{field}: expected a non-empty string")
+    revision = board.get("revision")
+    if type(revision) is not int or revision < 0:
+        errors.append("revision: expected a non-negative integer")
+    if errors:
+        return {}, errors
+    return indexes(board)
+
+
 def preview(board, *, repair=False, budget=50_000):
     """Compute a proposal from explicit departures without mutating the input."""
     if not isinstance(board, dict):
         return {"status": "INVALID", "errors": ["Expected a JSON object"]}
-    tables, errors = indexes(board)
+    tables, errors = validate_board(board)
     if errors:
         return {"status": "INVALID", "errors": errors}
     groups, cabs, runs = (tables[key] for key in ("groups", "cabs", "runs"))
@@ -151,8 +166,27 @@ def preview(board, *, repair=False, budget=50_000):
 
 
 def delay_preview(board, event):
-    payload = event["payload"]
-    ready = instant(payload["estimatedAt"]) + timedelta(minutes=10)
-    groups = [dict(group, readyAt=ready.isoformat()) if group["arrivalId"] == payload["arrivalId"]
+    if not isinstance(board, dict):
+        return {"status": "INVALID", "errors": ["Expected a JSON object"]}
+    tables, errors = validate_board(board)
+    if errors:
+        return {"status": "INVALID", "errors": errors}
+    if not isinstance(event, dict) or event.get("type") != "ARRIVAL_UPDATED":
+        return {"status": "INVALID", "errors": ["Expected an ARRIVAL_UPDATED event"]}
+    if event.get("weddingId") != board["weddingId"]:
+        return {"status": "INVALID", "errors": ["Event weddingId does not match the board"]}
+    payload = event.get("payload")
+    if not isinstance(payload, dict):
+        return {"status": "INVALID", "errors": ["Event payload must be an object"]}
+    arrival_id = payload.get("arrivalId")
+    if not isinstance(arrival_id, str) or not arrival_id.strip():
+        return {"status": "INVALID", "errors": ["Event payload requires an arrivalId"]}
+    if not any(group.get("arrivalId") == arrival_id for group in tables["groups"].values()):
+        return {"status": "INVALID", "errors": ["Event arrivalId does not belong to the board"]}
+    try:
+        ready = instant(payload["estimatedAt"]) + timedelta(minutes=10)
+    except (KeyError, TypeError, ValueError):
+        return {"status": "INVALID", "errors": ["Event payload estimatedAt must be an instant with a UTC offset"]}
+    groups = [dict(group, readyAt=ready.isoformat()) if group.get("arrivalId") == arrival_id
               else group for group in board["groups"]]
     return preview(dict(board, groups=groups), repair=True)

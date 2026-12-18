@@ -23,12 +23,35 @@ def test_invalid_import_is_non_mutating():
     assert json.dumps(board) == before
 
 
+def test_import_requires_board_envelope():
+    board = load("wedding-101.json")
+    for field in ("schemaVersion", "weddingId", "revision", "timezone", "origin", "destination"):
+        malformed = dict(board)
+        malformed.pop(field)
+        assert preview(malformed)["status"] == "INVALID"
+
+
 def test_fixture_repair_matches_web_preview():
     board = load("wedding-101.json")
     result = delay_preview(board, load("arrival-updated.json"))
     generated = Path(__file__).resolve().parents[2] / "web/src/repair-preview.json"
     assert result == json.loads(generated.read_text(encoding="utf-8"))
     assert result["diff"] == [{"groupId": "G2", "from": "R1", "to": "R2"}]
+
+
+def test_delay_event_must_match_board_and_arrival():
+    board = load("wedding-101.json")
+    event = load("arrival-updated.json")
+    event["weddingId"] = "another-wedding"
+    assert delay_preview(board, event)["status"] == "INVALID"
+
+    event = load("arrival-updated.json")
+    event["type"] = "EXPECTED_DELAY"
+    assert delay_preview(board, event)["status"] == "INVALID"
+
+    event = load("arrival-updated.json")
+    event["payload"]["arrivalId"] = "unknown-arrival"
+    assert delay_preview(board, event)["status"] == "INVALID"
 
 
 def test_locked_cabs_fall_back_then_escalate():
