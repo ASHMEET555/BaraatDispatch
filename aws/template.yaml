@@ -134,6 +134,19 @@ Resources:
                 - !Ref CoordinatorUserPoolClient
 
   # ---------------------------------------------------------------------------
+  # Shared Python Layer (packages/dispatch + packages/operations + tx helpers)
+  # ---------------------------------------------------------------------------
+  SharedPackagesLayer:
+    Type: AWS::Serverless::LayerVersion
+    Properties:
+      LayerName: !Sub baraat-dispatch-packages-${StageName}
+      Description: Pure-Python dispatch, operations, and transaction helpers
+      ContentUri: layers/packages/
+      CompatibleRuntimes:
+        - python3.12
+      RetentionPolicy: Delete
+
+  # ---------------------------------------------------------------------------
   # Compute: C1 Health & Stub Endpoint
   # ---------------------------------------------------------------------------
   HealthFunctionLogGroup:
@@ -268,6 +281,80 @@ Resources:
             ApiId: !Ref DispatchHttpApi
             Path: /v1/me/inbox
             Method: GET
+
+  # ---------------------------------------------------------------------------
+  # C4: Scheduled Provider Poller & EventBridge-Triggered Planner
+  # ---------------------------------------------------------------------------
+  PollerFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/baraat-dispatch-poller-${StageName}
+      RetentionInDays: 7
+
+  PollerFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: PollerFunctionLogGroup
+    Properties:
+      FunctionName: !Sub baraat-dispatch-poller-${StageName}
+      CodeUri: src/poller/
+      Handler: app.lambda_handler
+      Description: C4 scheduled arrival poller using packages/operations
+      Layers:
+        - !Ref SharedPackagesLayer
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - ssm:GetParameter
+              Resource: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/baraat-dispatch/${StageName}/*
+            - Effect: Allow
+              Action:
+                - events:PutEvents
+              Resource: !Sub arn:aws:events:${AWS::Region}:${AWS::AccountId}:event-bus/default
+      Events:
+        ScheduledPoll:
+          Type: Schedule
+          Properties:
+            Schedule: rate(15 minutes)
+            Enabled: true
+
+  PlannerFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/baraat-dispatch-planner-${StageName}
+      RetentionInDays: 7
+
+  PlannerFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: PlannerFunctionLogGroup
+    Properties:
+      FunctionName: !Sub baraat-dispatch-planner-${StageName}
+      CodeUri: src/planner/
+      Handler: app.lambda_handler
+      Timeout: 20
+      MemorySize: 512
+      Description: C4 EventBridge-triggered planner using packages/dispatch and atomic commits
+      Layers:
+        - !Ref SharedPackagesLayer
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+                - dynamodb:ConditionCheckItem
+              Resource: !GetAtt DispatchTable.Arn
+      Events:
+        ArrivalUpdatedEvent:
+          Type: EventBridgeRule
+          Properties:
+            Pattern:
+              source:
+                - baraat.dispatch.ingestion
+              detail-type:
+                - ARRIVAL_UPDATED
 
   # ---------------------------------------------------------------------------
   # Cost Control: Optional $10/month AWS Budget Alert
