@@ -80,6 +80,29 @@ def test_search_budget():
     assert preview(load("wedding-101.json"), budget=1)["status"] == "TIMEOUT"
 
 
+def test_search_can_finish_on_last_budget_unit():
+    board = load("wedding-101.json")
+    board["groups"] = []
+    for run in board["runs"]:
+        run["groupIds"] = []
+    assert preview(board, budget=1)["status"] == "READY"
+
+
+def test_search_timeout_with_unproven_incumbent():
+    board = load("wedding-101.json")
+    group = board["groups"][1]
+    group["readyAt"] = "2026-12-19T05:55:00+05:30"
+    board["groups"] = [group]
+    for run in board["runs"]:
+        run["groupIds"] = []
+    # R2 is visited first, but R3 would pick up Mehta ten minutes earlier.
+    board["runs"][1]["departure"], board["runs"][2]["departure"] = (
+        board["runs"][2]["departure"], board["runs"][1]["departure"]
+    )
+    assert preview(board, budget=2)["status"] == "TIMEOUT"
+    assert preview(board, budget=3)["assignments"]["R3"] == ["G2"]
+
+
 def test_driver_cannot_staff_multiple_runs_without_travel_data():
     board = load("wedding-101.json")
     board["runs"][1]["driverId"] = board["runs"][0]["driverId"]

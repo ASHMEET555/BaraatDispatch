@@ -121,10 +121,15 @@ def preview(board, *, repair=False, budget=50_000, fixed=None):
     if len(free) > 100:
         return {"status": "TIMEOUT", "errors": ["Local preview supports up to 100 unlocked groups"]}
     best, result, remaining = None, None, budget
+    exhausted = False
 
     def place(i, score, unserved):
-        nonlocal best, result, remaining
-        if remaining <= 0 or (best is not None and score >= best):
+        nonlocal best, result, remaining, exhausted
+        # Every remaining score contribution is nonnegative.
+        if exhausted or (best is not None and score >= best):
+            return
+        if remaining <= 0:
+            exhausted = True
             return
         remaining -= 1
         if i == len(free):
@@ -154,7 +159,8 @@ def preview(board, *, repair=False, budget=50_000, fixed=None):
             place(i + 1, tuple(a + b for a, b in zip(score, delta)), [*unserved, gid])
 
     place(0, (0, 0, 0, 0, 0, 0), [])
-if remaining <= 0 and result is None:
+    # A partial search may have a feasible incumbent without proving its rank.
+    if exhausted:
         return {"status": "TIMEOUT", "errors": ["Local search budget exhausted"]}
     if result is None:
         return {"status": "INFEASIBLE", "errors": ["Frozen assignments cannot be retained"]}
