@@ -1,22 +1,21 @@
 # Status
 
 - Owner: goel-raghav (`Raghav-Code-dt`)
-- Current task ID: C4
+- Current task ID: C5
 - Status: VERIFIED
-- Updated IST / branch / base SHA / tested SHA / contract version: 2026-12-18 19:50 IST / dev/goel-raghav / fa77afa / working tree / v1
+- Updated IST / branch / base SHA / tested SHA / contract version: 2026-12-18 20:03 IST / dev/goel-raghav / d9b2b84 / working tree / v1
 - Completed work and observable behavior:
-  - Packaged `packages/dispatch` and `packages/operations` into `SharedPackagesLayer` via `aws/scripts/sync_packages.py` (without modifying teammate packages).
-  - Implemented `PollerFunction` (`aws/src/poller/app.py`, scheduled every 15m via EventBridge) using `operations.fetch_train`, `operations.fetch_flight`, and `operations.normalize` (`MockHttpClient` when SSM keys are `MOCK_*_UNSET`, `_UrllibHttpClient` when real keys are injected).
-  - Implemented `PlannerFunction` (`aws/src/planner/app.py`, triggered by EventBridge `baraat.dispatch.ingestion` / `ARRIVAL_UPDATED`) using `dispatch.allocation.preview` and atomic DynamoDB transactions with 3-attempt jittered retry.
-  - Added `web/src/cloud/index.ts` (`cloudConfig`, `createCloudTransport`, `exchangeInviteToken`) and deployed AWS Amplify Hosting preview (`https://staging.d3fh0i41stzxlu.amplifyapp.com`, `200 OK`).
-  - Verified end-to-end `PollerFunction` -> EventBridge -> `PlannerFunction` -> DynamoDB (`trainOk: true`, `flightOk: true`, 2 events emitted, `PLAN` advanced to `revision: 3`), then re-seeded `WED#101` to clean `revision: 1`.
+  - Implemented `NotificationFunction` (`aws/src/notifier/app.py`) triggered by DynamoDB Streams with `OUTBOX#` INSERT `FilterCriteria`, `ReportBatchItemFailures`, `BisectBatchOnFunctionError`, 3 retries, and `NotificationDlq` SQS DLQ.
+  - Enforced recipient deduplication (`attribute_not_exists(PK)` on `INBOX#<recipient>#<rev>#<kind>`) and obsolete-revision suppression (`OBSOLETE_IGNORED`).
+  - Implemented demo-only server-side race barrier and session generation reset (`POST /v1/weddings/{id}/simulations`: `pause_planner`, `resume_planner`, `reset`, disabled with `403` when `isDemo` is false) and structured JSON tracing (`traceId`, `solveDurationMs`, `conflictCount`).
+  - Fixed `aws/scripts/seed_demo.py` to cleanly purge old `WED#101` items before re-seeding.
+  - Verified 9/9 unit tests (`aws/tests/`) and live AWS staging Streams delivery (`C5_EVENT_REV:2`, `C5_G2_INBOX_COUNT:1:KIND:REASSIGNMENT:REV:2`) + race barrier (`paused=True`, `resumed=True`, `sessionGeneration=2`).
 - Files changed / commands run / pass-fail counts / evidence path:
-  - Changed: `aws/.gitignore`, `aws/scripts/sync_packages.py`, `aws/scripts/deploy_amplify.py`, `aws/src/poller/{app.py,requirements.txt}`, `aws/src/planner/{app.py,requirements.txt}`, `aws/template.yaml`, `web/src/cloud/index.ts`, `context/goel-raghav/{status.md,handoff.md}`
-  - Commands: `sam build --use-container` (pass), `sam deploy` (pass), `npm run build` in `web/` (pass), `deploy_amplify.py --verify-poller` (`AMPLIFY_HTTP_STATUS: 200`, `PLAN_AFTER_EVENTBRIDGE: revision 3`)
+  - Changed: `aws/src/notifier/{app.py,requirements.txt}`, `aws/src/api/app.py`, `aws/template.yaml`, `aws/scripts/seed_demo.py`, `aws/tests/test_c5_streams_and_barrier.py`, `context/goel-raghav/{status.md,handoff.md}`
+  - Commands: `unittest` (9/9 passed in 0.007s), `sam build --use-container` (pass), `sam deploy` (pass), live C5 verification (`C5_G2_INBOX_COUNT:1:KIND:REASSIGNMENT:REV:2`)
   - Evidence: `context/goel-raghav/handoff.md`
-- Environment (fixture, local, AWS staging or live provider): AWS staging + Amplify Hosting (`ap-southeast-2`)
-- Pending work: Ready for `C5` (DynamoDB Streams consumer, recipient deduplication, retry handling/DLQ, tracing, and test-only race barrier).
-- Dependencies or decisions / owner / fallback:
-  - Live train/flight API keys (`IrrelevantGuy69`) — `PollerFunction` uses `MockHttpClient` while SSM keys are `MOCK_*_UNSET`.
+- Environment (fixture, local, AWS staging or live provider): AWS staging (`ap-southeast-2`)
+- Pending work: Ready for `C6` (cloud contention 100+ trials, replay & failure tests, IAM/throttles/alarms/costs/rollback audit).
+- Dependencies or decisions / owner / fallback: None blocking.
 - Blockers: None
-- Next action / integration check / known limits: Push `C4`, open PR to `main`, and start `C5` when ready.
+- Next action / integration check / known limits: Push `C5`, open PR to `main`, and start `C6`.

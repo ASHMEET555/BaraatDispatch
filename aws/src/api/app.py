@@ -252,6 +252,48 @@ def _handle_me_inbox(table: Any, session: dict[str, Any]) -> dict[str, Any]:
     return _resp(200, {"actorId": actor_id, "messages": res.get("Items", [])})
 
 
+def _handle_simulations(table: Any, wedding_id: str, body: dict[str, Any], trace_id: str) -> dict[str, Any]:
+    """Demo-only server-side race barrier and session generation reset."""
+    pk = f"WED#{wedding_id}"
+    meta = table.get_item(Key={"PK": pk, "SK": "META"}, ConsistentRead=True).get("Item")
+    if not meta or not meta.get("isDemo"):
+        return _err(403, "DEMO_ONLY_FORBIDDEN", "Simulations are disabled outside synthetic demo sessions", trace_id)
+
+    action = (body.get("action") or "").strip().lower()
+    now = int(time.time())
+    ttl = now + 3600
+
+    if action == "pause_planner":
+        expires_at = now + min(int(body.get("ttlSeconds", 15)), 30)
+        table.put_item(
+            Item={
+                "PK": pk,
+                "SK": "BARRIER#PLANNER",
+                "paused": True,
+                "expiresAt": expires_at,
+                "ttl": ttl,
+            }
+        )
+        return _resp(200, {"weddingId": wedding_id, "action": action, "paused": True, "expiresAt": expires_at})
+
+    if action == "resume_planner":
+        table.put_item(
+            Item={"PK": pk, "SK": "BARRIER#PLANNER", "paused": False, "expiresAt": now, "ttl": ttl}
+        )
+        return _resp(200, {"weddingId": wedding_id, "action": action, "paused": False})
+
+    if action == "reset":
+        gen = int(meta.get("sessionGeneration", 1)) + 1
+        table.update_item(
+            Key={"PK": pk, "SK": "META"},
+            UpdateExpression="SET sessionGeneration = :g",
+            ExpressionAttributeValues={":g": gen},
+        )
+        return _resp(200, {"weddingId": wedding_id, "action": action, "sessionGeneration": gen})
+
+    return _err(422, "INVALID_SIMULATION_ACTION", "Supported actions: pause_planner, resume_planner, reset", trace_id)
+
+
 def _handle_post_events(table: Any, wedding_id: str, body: dict[str, Any], idempotency_key: str, trace_id: str) -> dict[str, Any]:
     event_id = (body.get("eventId") or "").strip()
     if not event_id:
@@ -266,20 +308,32 @@ def _handle_post_events(table: Any, wedding_id: str, body: dict[str, Any], idemp
         return _resp(200, existing["responseBody"])
 
     table_name = os.environ["TABLE_NAME"]
+    t0 = time.monotonic()
+    conflicts = 0
     for attempt in range(3):
         try:
             snapshot = load_consistent_snapshot(table, wedding_id)
             if not snapshot:
                 return _err(404, "WEDDING_NOT_FOUND", "Wedding not found", trace_id)
+
+            # Demo-only race barrier check (short-lived, auto-expires)
+            if snapshot["meta"].get("isDemo"):
+                barrier = table.get_item(Key={"PK": f"WED#{wedding_id}", "SK": "BARRIER#PLANNER"}, ConsistentRead=True).get("Item")
+                if barrier and barrier.get("paused") and int(barrier.get("expiresAt", 0)) > int(time.time()):
+                    time.sleep(0.5)
+
             proposal = solve_stub(snapshot, body)
             actions, _, result_summary = build_event_repair_actions(
                 table_name, wedding_id, snapshot["revision"], body, proposal, idem_key, req_hash
             )
             execute_transact_write(_ddb_client, actions)
+            elapsed_ms = int((time.monotonic() - t0) * 1000)
+            print(json.dumps({"level": "INFO", "component": "events", "traceId": trace_id, "weddingId": wedding_id, "revision": result_summary["resultingRevision"], "solveDurationMs": elapsed_ms, "conflictCount": conflicts}))
             return _resp(200, result_summary)
         except TransactionLimitError as exc:
             return _err(422, "TRANSACTION_LIMIT_EXCEEDED", str(exc), trace_id)
         except TransactionConflictError:
+            conflicts += 1
             if attempt < 2:
                 time.sleep(0.05 * (2**attempt) + random.uniform(0, 0.05))
                 continue
@@ -434,10 +488,10 @@ def lambda_handler(event: dict[str, Any], context: object) -> dict[str, Any]:
         if route_key == "POST /v1/weddings/{id}/events":
             return _handle_post_events(table, path_params["id"], body, idempotency_key, trace_id)
 
-        if route_key in {
-            "POST /v1/weddings/{id}/imports",
-            "POST /v1/weddings/{id}/simulations",
-        }:
+        if route_key == "POST /v1/weddings/{id}/simulations":
+            return _handle_simulations(table, path_params["id"], body, trace_id)
+
+        if route_key == "POST /v1/weddings/{id}/imports":
             return _resp(
                 202,
                 {
