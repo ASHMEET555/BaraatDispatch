@@ -21,8 +21,8 @@ BaraatDispatch is an intelligent wedding logistics and real-time guest transport
 | Owner | Paths and responsibilities |
 | --- | --- |
 | Ashmeet | Repository coordination, `contracts/v1/`, `packages/dispatch/`, the coordinator dashboard and simulator in `web/`, and `docs/dispatch/`. Owns dispatch, optimization and replanning. |
-| Raghav | Train and flight adapters and normalization in `packages/operations/`, driver, guest and Warm Wait flows in `web/src/people/`, `tests/browser/`, and `docs/product/`. |
-| C-Type | Infrastructure, authentication, deployment, cloud integration and monitoring in `aws/`, `.github/workflows/`, `web/src/cloud/`, and `docs/cloud/`. |
+| Raghav-Khandelwal | Train and flight adapters and normalization in `packages/operations/`, driver, guest and Warm Wait flows in `web/src/people/`, `tests/browser/`, and `docs/product/`. |
+| Raghav-Goel | Infrastructure, authentication, deployment, cloud integration and monitoring in `aws/`, `.github/workflows/`, `web/src/cloud/`, and `docs/cloud/`. |
 
 Each owner maintains their own directory under `context/`. See the [execution plan](plan.md) for detailed ownership and task IDs and the [research brief](docs/BaraatDispatch_Full_Research.md) for product context.
 
