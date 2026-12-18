@@ -1,4 +1,4 @@
-import { PeopleApiError, type PeopleTransport } from "./client";
+import { PeopleApiError, type PeopleTransport, type RequestOptions } from "./client";
 import type {
   ArrivalHealthItem,
   DriverAction,
@@ -268,28 +268,48 @@ export class MockPeopleApi implements PeopleTransport {
   }
 
   setScenario(scenario: MockScenario): void {
-    this.state.scenario = scenario;
+    // Reset cleanly when switching to normal or driver_arrived so state stays predictable & idempotent
+    if (scenario === "normal" || scenario === "manual_override") {
+      this.resetMockState();
+      this.state.scenario = scenario;
+      return;
+    }
+
     if (scenario === "driver_arrived") {
+      this.resetMockState();
+      this.state.scenario = scenario;
       const r1 = this.state.runs.R1;
       r1.state = "ARRIVED";
       r1.rosterLocked = true;
       r1.meetingPointConfirmed = "Gate 2";
       r1.version += 1;
       this.state.revision += 1;
-      this.state.groups.G1.readinessState = "VEHICLE_AT_MEETING_POINT";
-      this.state.inboxByGroup.G1.unshift({
-        logicalMessageId: `101:rev${this.state.revision}:G1:ARRIVED`,
-        revision: this.state.revision,
-        changeKind: "DRIVER_ARRIVED",
-        messageKey: "guest.status.approach_meeting_point",
-        createdAt: "2026-12-19T05:06:00+05:30",
-        meetingPoint: "Gate 2",
-        vehicleLabel: r1.vehicleLabel,
-        registration: r1.registration,
-        approachInstruction: true,
-      });
-    } else if (scenario === "normal") {
-      this.resetMockState();
+      for (const gid of r1.groupIds) {
+        const g = this.state.groups[gid];
+        if (g.meetingPoint === "Gate 2") {
+          g.readinessState = "VEHICLE_AT_MEETING_POINT";
+          this.state.inboxByGroup[gid].unshift({
+            logicalMessageId: `101:rev${this.state.revision}:${gid}:ARRIVED`,
+            revision: this.state.revision,
+            changeKind: "DRIVER_ARRIVED",
+            messageKey: "guest.status.approach_meeting_point",
+            createdAt: "2026-12-19T05:06:00+05:30",
+            meetingPoint: "Gate 2",
+            vehicleLabel: r1.vehicleLabel,
+            registration: r1.registration,
+            approachInstruction: true,
+          });
+        }
+      }
+      return;
+    }
+
+    this.state.scenario = scenario;
+  }
+
+  private checkSignal(options?: RequestOptions): void {
+    if (options?.signal?.aborted) {
+      throw new DOMException("The operation was aborted.", "AbortError");
     }
   }
 
@@ -432,12 +452,24 @@ export class MockPeopleApi implements PeopleTransport {
     };
   }
 
-  async exchangeSession(invitationToken: string): Promise<ScopedSession> {
-    if (invitationToken.includes("expired")) {
+  async exchangeSession(
+    invitationToken: string,
+    options?: RequestOptions
+  ): Promise<ScopedSession> {
+    this.checkSignal(options);
+    if (invitationToken.includes("expired") || this.state.scenario === "expired_401") {
       throw new PeopleApiError({
         statusCode: 401,
         code: "TOKEN_EXPIRED",
         message: "Invitation token expired.",
+        retryable: false,
+      });
+    }
+    if (this.state.scenario === "forbidden_403") {
+      throw new PeopleApiError({
+        statusCode: 403,
+        code: "FORBIDDEN_SCOPE",
+        message: "Resource is outside your family or driver scope.",
         retryable: false,
       });
     }
@@ -466,7 +498,11 @@ export class MockPeopleApi implements PeopleTransport {
     };
   }
 
-  async getPickup(session: ScopedSession): Promise<DriverView | GuestView> {
+  async getPickup(
+    session: ScopedSession,
+    options?: RequestOptions
+  ): Promise<DriverView | GuestView> {
+    this.checkSignal(options);
     this.assertScenarioAllowsRead(session);
     if (session.role === "DRIVER") {
       return this.projectDriver(session.actorId);
@@ -477,19 +513,20 @@ export class MockPeopleApi implements PeopleTransport {
   async postRunAction(
     session: ScopedSession,
     runId: string,
-    body: RunActionRequest
+    body: RunActionRequest,
+    options?: RequestOptions
   ): Promise<DriverView> {
+    this.checkSignal(options);
     this.assertScenarioAllowsRead(session);
     if (this.state.scenario === "offline") {
       throw new PeopleApiError({
         statusCode: 503,
         code: "OFFLINE",
-        message: "Network unavailable; action queued locally.",
+        message: "Network unavailable; action not confirmed.",
         retryable: true,
       });
     }
     if (this.state.scenario === "stale_409") {
-      // Simulate coordinator updating revision out from under driver
       this.state.revision += 1;
       this.state.runs[runId].version += 1;
       this.state.scenario = "normal";
@@ -552,6 +589,7 @@ export class MockPeopleApi implements PeopleTransport {
         }
       }
       run.version += 1;
+      this.state.lastSyncAt = new Date().toISOString();
       const view = this.projectDriver(session.actorId);
       this.state.seenIdempotency[body.idempotencyKey] = view;
       return view;
@@ -626,7 +664,12 @@ export class MockPeopleApi implements PeopleTransport {
     return view;
   }
 
-  async postReadiness(session: ScopedSession, body: ReadinessRequest): Promise<GuestView> {
+  async postReadiness(
+    session: ScopedSession,
+    body: ReadinessRequest,
+    options?: RequestOptions
+  ): Promise<GuestView> {
+    this.checkSignal(options);
     this.assertScenarioAllowsRead(session);
     if (this.state.scenario === "offline") {
       throw new PeopleApiError({
@@ -636,6 +679,10 @@ export class MockPeopleApi implements PeopleTransport {
         retryable: true,
       });
     }
+    if (this.state.seenIdempotency[body.idempotencyKey]) {
+      return this.state.seenIdempotency[body.idempotencyKey] as GuestView;
+    }
+
     const gid = session.groupId ?? "G1";
     const g = this.state.groups[gid];
     if (!g) {
@@ -663,10 +710,17 @@ export class MockPeopleApi implements PeopleTransport {
     }
     this.state.revision += 1;
     this.state.lastSyncAt = new Date().toISOString();
-    return this.projectGuest(gid);
+    const view = this.projectGuest(gid);
+    this.state.seenIdempotency[body.idempotencyKey] = view;
+    return view;
   }
 
-  async getInbox(session: ScopedSession, _cursor?: string | null): Promise<InboxResponse> {
+  async getInbox(
+    session: ScopedSession,
+    _cursor?: string | null,
+    options?: RequestOptions
+  ): Promise<InboxResponse> {
+    this.checkSignal(options);
     this.assertScenarioAllowsRead(session);
     const gid = session.groupId ?? "G1";
     return {
@@ -676,7 +730,11 @@ export class MockPeopleApi implements PeopleTransport {
     };
   }
 
-  async getArrivalHealth(): Promise<ArrivalHealthItem[]> {
+  async getArrivalHealth(
+    _session?: ScopedSession,
+    options?: RequestOptions
+  ): Promise<ArrivalHealthItem[]> {
+    this.checkSignal(options);
     const manual = this.state.scenario === "manual_override";
     const stale = this.state.scenario === "offline";
     return [

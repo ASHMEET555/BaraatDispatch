@@ -3,14 +3,18 @@
 - Owner: Raghav
 - Current task ID: R1, R2, R3
 - Status: VERIFIED (R1/R2 pytest) | ACTIVE -> REVIEW (R3 local fixture UI)
-- Updated IST / branch / base SHA / tested SHA / contract version: 2026-12-18 19:12 IST / dev/raghav / 39eabc0 / working tree (uncommitted) / v1 (aligned with origin/dev/ashmeet A1)
+- Updated IST / branch / base SHA / tested SHA / contract version: 2026-12-18 19:36 IST / dev/raghav / 39eabc0 / working tree (uncommitted over b828b2d) / v1 (aligned with origin/main fa77afa)
 - Completed work and observable behavior:
   - R1 + R2: Pure-Python `packages/operations/` (`baraat-operations`) with train/flight adapters, normalization/freshness/hysteresis, driver transitions, scoped projections, redacted G1 fixtures, and `docs/product/providers.md`.
   - R3: Implemented `web/src/people/` scoped `/v1` transport (`client.ts` with token URL stripping and visibility-aware polling), Golden Fixture G1 local API doubles (`mockApi.ts` with `normal`, `driver_arrived`, `offline`, `stale_409`, `expired_401`, `forbidden_403`, `manual_override` simulation switches), `DriverPage.tsx`, `GuestPage.tsx` (6-step Warm Wait + EN/HI + isolated family scope), `ArrivalHealth.tsx` (independent train/flight health cards), and barrel `index.ts`.
-  - Aligned `web/src/people/` slot components (`DriverPage`, `GuestPage`, `ArrivalHealth` with zero required props) and G1 IDs (`R1`–`R3`, `Cab 01`–`Cab 03`, `D1`–`D3`, `G1`–`G4`, `T1`, `T2`, `F1`, `F2`) with Ashmeet's A1 `origin/dev/ashmeet` (`9f17cf0`).
+  - R3 Audit & Polish:
+    - Checked `origin/main` (`fa77afa`) `web/src/shell.tsx` (`Slots`) and `contracts/v1/` (read-only); `DriverPage`, `GuestPage`, `ArrivalHealth` signatures remain compatible (`ComponentType` with zero required props).
+    - Added `AbortSignal` propagation + `AbortController` unmount cleanup, `mountedRef` guards, exponential error backoff (`3s → 6s → 12s → 24s → 30s`), and automatic polling stop on `COMPLETED` (`DriverPage`) / `PICKED_UP` (`GuestPage`).
+    - Added `useNowTick(5000)` live `"Last synced Xs ago"` / stale-sync detection (`30s`) independent of server payload changes.
+    - Fixed `rel="noopener noreferrer"` on navigation link, added `minHeight: 44px` + `focus-visible:outline` styles, removed all hardcoded English strings in JSX (100% EN/HI parity: 78 keys each), fixed `ArrivalHealth` unknown/invalid window handling, and made `MockPeopleApi.setScenario` + `postReadiness` idempotent with clean session reset recovery.
 - Files changed / commands run / pass-fail counts / evidence path:
-  - `packages/operations/`: `packages\operations\.venv\Scripts\pytest.exe packages\operations -v` -> 20 passed, 0 failed in 0.08s
-  - `web/src/people/`: `node --experimental-strip-types` syntax & i18n parity check on `types.ts` & `i18n.ts` -> passed (69 EN keys, 69 HI keys). Note: `tsc --noEmit && vite build` not run here because `web/package.json` and `web/node_modules` are on `origin/dev/ashmeet` and not installed on `dev/raghav`.
+  - `packages/operations/`: `packages\operations\.venv\Scripts\pytest.exe packages\operations -v` -> 20 passed, 0 failed in 0.10s
+  - `web/src/people/`: `node --experimental-strip-types` syntax & i18n parity check on `types.ts` & `i18n.ts` -> passed (`EN keys: 78 HI keys: 78 missing: 0 extra: 0`). Note: `tsc --noEmit && vite build` not run here because `web/package.json` and `web/node_modules` live on `origin/main`.
 - Environment (fixture, local, AWS staging or live provider): fixture / local
 - Dependencies or decisions / owner / fallback:
   - Ashmeet (`A1`): `origin/dev/ashmeet` published `contracts/v1/wedding-101.json` and `web/src/shell.tsx` (`Slots`). Ready for Ashmeet to wire `import { DriverPage, GuestPage, ArrivalHealth } from './people'` once merged.

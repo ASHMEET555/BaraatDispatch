@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import {
   PeopleApiError,
   createIdempotencyKey,
   extractAndStripInvitationToken,
+  isAbortError,
+  useNowTick,
   useVisibilityAwarePolling,
   type PeopleTransport,
 } from "./client";
@@ -24,6 +26,8 @@ const PALETTE = {
   amber: "#E4A11B",
   red: "#C94444",
 };
+
+const STALE_CLIENT_SYNC_MS = 30000;
 
 const WARM_WAIT_STEPS: ReadinessState[] = [
   "EXPECTED_ARRIVAL",
@@ -48,7 +52,7 @@ const cardStyle: CSSProperties = {
 function formatIst(iso: string | null): string {
   if (!iso) return "--:--";
   const parsed = Date.parse(iso);
-  if (Number.isNaN(parsed)) return iso;
+  if (Number.isNaN(parsed)) return "--:--";
   return new Intl.DateTimeFormat("en-IN", {
     timeZone: "Asia/Kolkata",
     hour: "2-digit",
@@ -68,59 +72,100 @@ export function GuestPage({
   const [offlineNotice, setOfflineNotice] = useState(false);
   const [authError, setAuthError] = useState<{ code: number; message: string } | null>(null);
   const [scenario, setScenario] = useState<MockScenario>("normal");
+  const [lastClientSyncMs, setLastClientSyncMs] = useState<number | null>(null);
+
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const isMockTransport = transport instanceof MockPeopleApi;
+  const isPickedUp = view?.readinessState === "PICKED_UP";
+  const nowMs = useNowTick(!isPickedUp && !authError, 5000);
 
-  const bootstrap = useCallback(async () => {
-    try {
-      const stripped = extractAndStripInvitationToken();
-      const token = initialToken ?? stripped ?? (isMockTransport ? "gst-g1" : "");
-      if (!token) {
-        setAuthError({ code: 401, message: t(locale, "common.expiredBody") });
-        return;
+  const bootstrap = useCallback(
+    async (signal?: AbortSignal) => {
+      try {
+        const stripped = extractAndStripInvitationToken();
+        const token = initialToken ?? stripped ?? (isMockTransport ? "gst-g1" : "");
+        if (!token) {
+          if (mountedRef.current) {
+            setAuthError({ code: 401, message: t(locale, "common.expiredBody") });
+          }
+          return;
+        }
+        const nextSession = await transport.exchangeSession(token, { signal });
+        if (!mountedRef.current) return;
+        setSession(nextSession);
+        const pickup = (await transport.getPickup(nextSession, { signal })) as GuestView;
+        if (!mountedRef.current) return;
+        setView(pickup);
+        setLastClientSyncMs(Date.now());
+        setOfflineNotice(Boolean(pickup.staleFeed));
+        setAuthError(null);
+      } catch (err) {
+        if (isAbortError(err) || !mountedRef.current) return;
+        if (
+          err instanceof PeopleApiError &&
+          (err.statusCode === 401 || err.statusCode === 403 || err.statusCode === 404)
+        ) {
+          setAuthError({ code: err.statusCode, message: err.message });
+        } else {
+          setOfflineNotice(true);
+        }
       }
-      const nextSession = await transport.exchangeSession(token);
-      setSession(nextSession);
-      const pickup = (await transport.getPickup(nextSession)) as GuestView;
-      setView(pickup);
-      setOfflineNotice(Boolean(pickup.staleFeed));
-      setAuthError(null);
-    } catch (err) {
-      if (
-        err instanceof PeopleApiError &&
-        (err.statusCode === 401 || err.statusCode === 403 || err.statusCode === 404)
-      ) {
-        setAuthError({ code: err.statusCode, message: err.message });
-      } else {
-        setOfflineNotice(true);
-      }
-    }
-  }, [initialToken, isMockTransport, locale, transport]);
+    },
+    [initialToken, isMockTransport, locale, transport]
+  );
 
   useEffect(() => {
-    void bootstrap();
+    const controller = new AbortController();
+    void bootstrap(controller.signal);
+    return () => {
+      controller.abort();
+    };
   }, [bootstrap]);
 
-  const refresh = useCallback(async () => {
-    if (!session) return;
-    try {
-      const latest = (await transport.getPickup(session)) as GuestView;
-      setView(latest);
-      setOfflineNotice(Boolean(latest.staleFeed));
-      setAuthError(null);
-    } catch (err) {
-      if (
-        err instanceof PeopleApiError &&
-        (err.statusCode === 401 || err.statusCode === 403 || err.statusCode === 404)
-      ) {
-        setAuthError({ code: err.statusCode, message: err.message });
-      } else {
+  const refresh = useCallback(
+    async (signal?: AbortSignal): Promise<boolean> => {
+      if (!session) return true;
+      try {
+        const latest = (await transport.getPickup(session, { signal })) as GuestView;
+        if (!mountedRef.current) return true;
+        setView(latest);
+        if (!latest.staleFeed) {
+          setLastClientSyncMs(Date.now());
+        }
+        setOfflineNotice(Boolean(latest.staleFeed));
+        setAuthError(null);
+        return !latest.staleFeed;
+      } catch (err) {
+        if (isAbortError(err) || !mountedRef.current) return true;
+        if (
+          err instanceof PeopleApiError &&
+          (err.statusCode === 401 || err.statusCode === 403 || err.statusCode === 404)
+        ) {
+          setAuthError({ code: err.statusCode, message: err.message });
+          return false;
+        }
         setOfflineNotice(true);
+        return false;
       }
-    }
-  }, [session, transport]);
+    },
+    [session, transport]
+  );
 
-  useVisibilityAwarePolling(refresh, Boolean(session) && !authError, 3000, 15000);
+  // Stop polling once guest is PICKED_UP; back off on hidden tabs and repeated errors
+  useVisibilityAwarePolling(
+    refresh,
+    Boolean(session) && !authError && !isPickedUp,
+    3000,
+    15000,
+    30000
+  );
 
   async function submitReadiness(status: "READY" | "NEEDS_ASSISTANCE") {
     if (!session || !view || inFlight) return;
@@ -131,9 +176,12 @@ export function GuestPage({
         expectedRevision: view.revision,
         idempotencyKey: createIdempotencyKey(`gst-${status.toLowerCase()}`),
       });
+      if (!mountedRef.current) return;
       setView(updated);
+      setLastClientSyncMs(Date.now());
       setOfflineNotice(false);
     } catch (err) {
+      if (isAbortError(err) || !mountedRef.current) return;
       if (err instanceof PeopleApiError && err.statusCode === 409) {
         await refresh();
       } else if (
@@ -145,7 +193,9 @@ export function GuestPage({
         setOfflineNotice(true);
       }
     } finally {
-      setInFlight(false);
+      if (mountedRef.current) {
+        setInFlight(false);
+      }
     }
   }
 
@@ -154,8 +204,17 @@ export function GuestPage({
     setScenario(next);
     transport.setScenario(next);
     setAuthError(null);
-    void refresh();
+    if (!session) {
+      void bootstrap();
+    } else {
+      void refresh();
+    }
   }
+
+  const clientAgeSec =
+    lastClientSyncMs !== null ? Math.max(0, Math.floor((nowMs - lastClientSyncMs) / 1000)) : null;
+  const syncTimedOut =
+    !isPickedUp && lastClientSyncMs !== null && nowMs - lastClientSyncMs >= STALE_CLIENT_SYNC_MS;
 
   if (authError) {
     const expired = authError.code === 401;
@@ -174,17 +233,19 @@ export function GuestPage({
           {isMockTransport && (
             <button
               type="button"
+              className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
               onClick={() => handleScenarioChange("normal")}
               style={{
                 background: PALETTE.navy,
                 color: "#FFFFFF",
+                minHeight: "44px",
                 padding: "0.65rem 1rem",
                 borderRadius: "8px",
                 border: "none",
                 cursor: "pointer",
               }}
             >
-              Reset local mock session
+              {t(locale, "common.resetMock")}
             </button>
           )}
         </section>
@@ -195,6 +256,10 @@ export function GuestPage({
   const currentStepIdx = view ? WARM_WAIT_STEPS.indexOf(view.readinessState) : 0;
   const visibleInbox = (view?.inbox ?? []).filter((entry) => !entry.suppressed);
   const suppressedCount = (view?.inbox ?? []).filter((entry) => entry.suppressed).length;
+  const canProceedToGate =
+    Boolean(view?.approachInstruction) &&
+    view?.readinessState === "VEHICLE_AT_MEETING_POINT" &&
+    Boolean(view?.meetingPoint);
 
   return (
     <main
@@ -213,15 +278,17 @@ export function GuestPage({
             fontSize: "0.8rem",
           }}
         >
-          <strong>Local Mock Double:</strong>
+          <strong>{t(locale, "common.localMockDouble")}:</strong>
           {(["normal", "driver_arrived", "offline", "expired_401", "forbidden_403"] as MockScenario[]).map(
             (sc) => (
               <button
                 key={sc}
                 type="button"
+                className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
                 onClick={() => handleScenarioChange(sc)}
                 style={{
-                  padding: "0.25rem 0.5rem",
+                  minHeight: "36px",
+                  padding: "0.25rem 0.55rem",
                   borderRadius: "6px",
                   border: `1px solid ${scenario === sc ? PALETTE.navy : "#C7C2B6"}`,
                   background: scenario === sc ? PALETTE.navy : "#FFFFFF",
@@ -258,7 +325,9 @@ export function GuestPage({
               {t(locale, "guest.warmWait")}
             </span>
             <h1 style={{ fontSize: "1.3rem", fontWeight: 700, margin: "0.15rem 0 0" }}>
-              {view ? `${view.familyName} Family` : "Loading..."}
+              {view
+                ? `${view.familyName} ${t(locale, "guest.familySuffix")}`
+                : t(locale, "common.loading")}
             </h1>
           </div>
 
@@ -279,14 +348,16 @@ export function GuestPage({
             )}
             <button
               type="button"
+              className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
               onClick={() => setLocale((prev) => (prev === "en" ? "hi" : "en"))}
-              aria-label="Toggle language"
+              aria-label={t(locale, "common.toggleLanguage")}
               style={{
                 border: `1px solid ${PALETTE.navy}`,
                 background: "#FFFFFF",
                 color: PALETTE.navy,
                 borderRadius: "6px",
-                padding: "0.3rem 0.6rem",
+                minHeight: "44px",
+                padding: "0.3rem 0.65rem",
                 fontSize: "0.8rem",
                 fontWeight: 600,
                 cursor: "pointer",
@@ -298,11 +369,12 @@ export function GuestPage({
         </header>
 
         <p style={{ fontSize: "0.8rem", color: "#52606D", margin: "0 0 0.75rem" }}>
-          {t(locale, "common.lastSync")}: {formatIst(view?.lastSyncAt ?? null)} IST · rev{" "}
-          {view?.revision ?? "-"}
+          {t(locale, "common.lastSync")}: {formatIst(view?.lastSyncAt ?? null)} IST
+          {clientAgeSec !== null ? ` (${clientAgeSec}${t(locale, "common.secAgo")})` : ""} ·{" "}
+          {t(locale, "common.rev")} {view?.revision ?? "-"}
         </p>
 
-        {(offlineNotice || view?.staleFeed) && (
+        {(offlineNotice || view?.staleFeed || syncTimedOut) && (
           <div
             role="status"
             style={{
@@ -318,8 +390,8 @@ export function GuestPage({
           </div>
         )}
 
-        {/* Approach instruction ONLY when assigned driver confirmed arrival at this group's meeting point */}
-        {view?.approachInstruction ? (
+        {/* Approach instruction ONLY when current assigned driver confirmed arrival at this group's meeting point */}
+        {canProceedToGate && view ? (
           <section
             role="status"
             style={{
@@ -361,7 +433,9 @@ export function GuestPage({
                 {t(locale, "guest.etaPrefix")} ~{view.etaMinutes} {t(locale, "guest.minutes")}
               </div>
             )}
-            <p style={{ margin: 0, lineHeight: 1.5 }}>{t(locale, view?.messageKey ?? "guest.status.wait_indoors")}</p>
+            <p style={{ margin: 0, lineHeight: 1.5 }}>
+              {t(locale, view?.messageKey ?? "guest.status.wait_indoors")}
+            </p>
           </section>
         )}
 
@@ -398,20 +472,26 @@ export function GuestPage({
           })}
         </ol>
 
-        {/* Large keyboard-accessible controls */}
+        {/* Large keyboard-accessible controls (min 44px touch target) */}
         <div style={{ display: "grid", gap: "0.6rem", marginBottom: "1rem" }}>
           <button
             type="button"
-            disabled={inFlight || view?.readinessState === "READY_FOR_PICKUP" || view?.readinessState === "PICKED_UP"}
+            className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+            disabled={
+              inFlight ||
+              view?.readinessState === "READY_FOR_PICKUP" ||
+              view?.readinessState === "PICKED_UP"
+            }
             onClick={() => void submitReadiness("READY")}
             style={{
               width: "100%",
+              minHeight: "48px",
               background:
                 view?.readinessState === "READY_FOR_PICKUP" ? PALETTE.emerald : PALETTE.navy,
               color: "#FFFFFF",
               border: "none",
               borderRadius: "10px",
-              padding: "0.95rem 1rem",
+              padding: "0.9rem 1rem",
               fontSize: "1rem",
               fontWeight: 700,
               cursor: inFlight ? "not-allowed" : "pointer",
@@ -425,15 +505,17 @@ export function GuestPage({
           <div style={{ display: "flex", gap: "0.6rem" }}>
             <button
               type="button"
+              className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
               disabled={inFlight || view?.assistanceRequested}
               onClick={() => void submitReadiness("NEEDS_ASSISTANCE")}
               style={{
                 flex: 1,
+                minHeight: "44px",
                 background: view?.assistanceRequested ? "#FDF3D7" : "#FFFFFF",
                 color: PALETTE.navy,
                 border: `1px solid ${PALETTE.saffron}`,
                 borderRadius: "8px",
-                padding: "0.75rem 0.6rem",
+                padding: "0.7rem 0.6rem",
                 fontWeight: 600,
                 cursor: inFlight ? "not-allowed" : "pointer",
               }}
@@ -445,15 +527,19 @@ export function GuestPage({
 
             <a
               href={`tel:${view?.coordinatorContact ?? ""}`}
+              className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
               style={{
                 flex: 1,
-                textAlign: "center",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                minHeight: "44px",
                 textDecoration: "none",
                 background: "#FFFFFF",
                 color: PALETTE.navy,
                 border: `1px solid ${PALETTE.navy}`,
                 borderRadius: "8px",
-                padding: "0.75rem 0.6rem",
+                padding: "0.7rem 0.6rem",
                 fontWeight: 600,
               }}
             >
@@ -485,7 +571,7 @@ export function GuestPage({
                 >
                   <div>{t(locale, item.messageKey)}</div>
                   <div style={{ color: "#616E7C", fontSize: "0.75rem" }}>
-                    rev {item.revision} · {formatIst(item.createdAt)} IST
+                    {t(locale, "common.rev")} {item.revision} · {formatIst(item.createdAt)} IST
                   </div>
                 </li>
               ))}
