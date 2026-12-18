@@ -1,0 +1,13 @@
+{
+  "eventId": "demo-101-delay-17",
+  "groupId": "G2",
+  "readyAt": "2026-12-19T05:55:00+05:30",
+  "preferredCab": "Cab 02",
+  "waitMin": 10,
+  "ifCab02Locked": "Cab 03",
+  "ifBothLocked": {
+    "seats": 2,
+    "bags": 2,
+    "deadline": "2026-12-19T06:25:00+05:30"
+  }
+}
