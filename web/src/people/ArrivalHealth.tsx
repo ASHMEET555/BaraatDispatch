@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { isAbortError, useVisibilityAwarePolling, type PeopleTransport } from "./client";
 import { t } from "./i18n";
 import { defaultMockPeopleClient } from "./mockApi";
-import type { ArrivalHealthItem, Locale } from "./types";
+import type { ArrivalHealthItem, Locale, SourceHealthState } from "./types";
 
 export interface ArrivalHealthProps {
   transport?: PeopleTransport;
@@ -29,14 +29,14 @@ function formatIst(iso: string | null): string | null {
   }).format(parsed);
 }
 
-function reliabilityColor(rel: ArrivalHealthItem["reliability"]): string {
-  switch (rel) {
-    case "HIGH":
+function stateBadgeColor(state: SourceHealthState): string {
+  switch (state) {
+    case "HEALTHY":
       return PALETTE.emerald;
-    case "MEDIUM":
-      return PALETTE.saffron;
-    case "LOW":
-    case "STALE":
+    case "MOCK_ONLY":
+      return PALETTE.navy;
+    case "DEGRADED":
+    case "RATE_LIMITED":
       return PALETTE.amber;
     default:
       return PALETTE.red;
@@ -88,7 +88,7 @@ export function ArrivalHealth({
       aria-label={t(initialLocale, "arrivalHealth.title")}
       style={{
         display: "grid",
-        gridTemplateColumns: "repeat(auto-fit, minmax(14rem, 1fr))",
+        gridTemplateColumns: "repeat(auto-fit, minmax(15rem, 1fr))",
         gap: "0.75rem",
         margin: "0.5rem 0",
         minWidth: 0,
@@ -127,24 +127,22 @@ export function ArrivalHealth({
                   item.mode === "TRAIN" ? "arrivalHealth.train" : "arrivalHealth.flight"
                 )}
               </strong>
-              <div style={{ display: "flex", gap: "0.3rem", alignItems: "center" }}>
-                {item.isMock && (
-                  <span
-                    style={{
-                      background: "#EFE7D6",
-                      color: PALETTE.navy,
-                      fontSize: "0.68rem",
-                      fontWeight: 700,
-                      padding: "0.15rem 0.4rem",
-                      borderRadius: "999px",
-                    }}
-                  >
-                    {t(initialLocale, "arrivalHealth.simulated")}
-                  </span>
-                )}
+              <div style={{ display: "flex", gap: "0.3rem", alignItems: "center", flexWrap: "wrap" }}>
                 <span
                   style={{
-                    background: reliabilityColor(item.reliability),
+                    background: item.isMock ? "#EFE7D6" : "#E8F5F0",
+                    color: item.isMock ? PALETTE.navy : PALETTE.emerald,
+                    fontSize: "0.68rem",
+                    fontWeight: 700,
+                    padding: "0.15rem 0.4rem",
+                    borderRadius: "999px",
+                  }}
+                >
+                  {t(initialLocale, item.isMock ? "arrivalHealth.simulated" : "arrivalHealth.live")}
+                </span>
+                <span
+                  style={{
+                    background: stateBadgeColor(item.state),
                     color: "#FFFFFF",
                     fontSize: "0.68rem",
                     fontWeight: 700,
@@ -152,15 +150,19 @@ export function ArrivalHealth({
                     borderRadius: "999px",
                   }}
                 >
-                  {item.reliability}
+                  {t(initialLocale, `arrivalHealth.state.${item.state}`)}
                 </span>
               </div>
             </div>
 
             <div style={{ fontWeight: 600, marginBottom: "0.2rem" }}>{item.serviceNumber}</div>
             <div style={{ color: "#52606D", fontSize: "0.78rem", marginBottom: "0.3rem" }}>
-              {item.source} · {t(initialLocale, "arrivalHealth.age")}:{" "}
+              {t(initialLocale, "arrivalHealth.provider")}: {item.providerName} ·{" "}
+              {t(initialLocale, "arrivalHealth.age")}:{" "}
               {item.ageMinutes !== null ? `${item.ageMinutes}m` : t(initialLocale, "common.unknown")}
+              {item.quotaRemaining !== null && item.quotaRemaining !== undefined
+                ? ` · ${t(initialLocale, "arrivalHealth.quotaRemaining")}: ${item.quotaRemaining}`
+                : ""}
             </div>
 
             {item.healthy ? (
@@ -175,6 +177,24 @@ export function ArrivalHealth({
             ) : (
               <div style={{ color: PALETTE.red, fontSize: "0.8rem", fontWeight: 600 }}>
                 {item.errorMessage ?? t(initialLocale, "arrivalHealth.outage")}
+              </div>
+            )}
+
+            {item.retryAfterSec !== null && item.retryAfterSec !== undefined && (
+              <div style={{ color: PALETTE.amber, fontSize: "0.76rem", marginTop: "0.25rem", fontWeight: 600 }}>
+                {t(initialLocale, "arrivalHealth.retryAfter")}: {item.retryAfterSec}s
+              </div>
+            )}
+
+            {item.feedConflict && (
+              <div style={{ color: PALETTE.amber, fontSize: "0.76rem", marginTop: "0.25rem", fontWeight: 600 }}>
+                {t(initialLocale, "arrivalHealth.feedConflict")}
+              </div>
+            )}
+
+            {item.manualRecoveryRecommended && (
+              <div style={{ color: PALETTE.red, fontSize: "0.76rem", marginTop: "0.25rem", fontWeight: 600 }}>
+                {t(initialLocale, "arrivalHealth.manualRecommended")}
               </div>
             )}
 

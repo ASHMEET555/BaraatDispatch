@@ -7,8 +7,18 @@ from datetime import datetime, timedelta, timezone
 import json
 import random
 import time
-from typing import Any, Callable, Mapping, Protocol
+from typing import Any, Callable, Mapping
+import urllib.parse
 
+from .http_client import (
+    HttpClient,
+    HttpNetworkError,
+    HttpResponse,
+    HttpTimeoutError,
+    extract_rate_limit_headers,
+    parse_retry_after,
+    redact_secrets,
+)
 from .models import (
     ArrivalObservation,
     ArrivalQuery,
@@ -20,34 +30,6 @@ from .models import (
     SystemClock,
     TypedFault,
 )
-
-
-@dataclass(frozen=True)
-class HttpResponse:
-    status_code: int
-    body: str | dict[str, Any]
-    headers: Mapping[str, str] = field(default_factory=dict)
-
-
-class HttpClient(Protocol):
-    """Injectable HTTP client protocol (no AWS or global secrets inside package)."""
-
-    def get(
-        self,
-        url: str,
-        *,
-        headers: Mapping[str, str] | None = None,
-        params: Mapping[str, Any] | None = None,
-        timeout_s: float = 3.0,
-    ) -> HttpResponse: ...
-
-
-class HttpTimeoutError(Exception):
-    pass
-
-
-class HttpNetworkError(Exception):
-    pass
 
 
 @dataclass(frozen=True)
@@ -209,13 +191,79 @@ def _parse_json(body: str | dict[str, Any]) -> dict[str, Any]:
     raise ValueError("Unsupported response body type")
 
 
-def _parse_retry_after(headers: Mapping[str, str]) -> int | None:
+def _parse_retry_after(headers: Mapping[str, str], now: datetime | None = None) -> int | None:
     for k, v in headers.items():
         if k.lower() == "retry-after":
-            try:
-                return int(v.strip())
-            except ValueError:
-                return None
+            return parse_retry_after(v, now=now)
+    return None
+
+
+def _normalize_iata(code: str) -> str:
+    return code.replace("-", "").strip().upper()
+
+
+def _map_json_error(
+    data: dict[str, Any],
+    *,
+    status_code: int,
+    provider_name: str,
+    rl_headers: dict[str, str],
+    now: datetime,
+) -> TypedFault | None:
+    err = data.get("error")
+    if not isinstance(err, dict):
+        return None
+    err_code = str(err.get("code", "")).strip()
+    err_msg = redact_secrets(str(err.get("message", "Provider error")))
+    lc = err_code.lower()
+    uc = err_code.upper()
+
+    if lc in ("invalid_access_key", "unauthorized", "invalid_token") or status_code == 401:
+        return TypedFault(
+            kind=FaultKind.INVALID_CREDENTIALS,
+            provider=provider_name,
+            message=err_msg or "Provider rejected credentials.",
+            status_code=status_code,
+            retryable=False,
+            rate_limit_headers=rl_headers,
+        )
+    if lc in ("https_access_restricted", "function_access_restricted"):
+        return TypedFault(
+            kind=FaultKind.CONFIG_OR_PLAN_RESTRICTED,
+            provider=provider_name,
+            message=err_msg or f"Plan or protocol restriction ({err_code}).",
+            status_code=status_code,
+            retryable=False,
+            rate_limit_headers=rl_headers,
+        )
+    if lc in ("rate_limit_reached", "usage_limit_reached", "daily_usage_limit_reached"):
+        return TypedFault(
+            kind=FaultKind.RATE_LIMIT,
+            provider=provider_name,
+            message=err_msg or f"Provider rate/usage limit reached ({err_code}).",
+            status_code=status_code,
+            retryable=True,
+            retry_after_seconds=_parse_retry_after(rl_headers, now=now),
+            rate_limit_headers=rl_headers,
+        )
+    if uc == "TRAIN_NOT_RUNNING":
+        return TypedFault(
+            kind=FaultKind.TRAIN_NOT_RUNNING,
+            provider=provider_name,
+            message=err_msg or "Train is not running on requested date.",
+            status_code=status_code,
+            retryable=False,
+            rate_limit_headers=rl_headers,
+        )
+    if uc in ("TRAIN_NOT_FOUND", "HISTORICAL_NOT_INCLUDED"):
+        return TypedFault(
+            kind=FaultKind.NO_RESULT,
+            provider=provider_name,
+            message=err_msg or f"No result ({err_code}).",
+            status_code=status_code,
+            retryable=False,
+            rate_limit_headers=rl_headers,
+        )
     return None
 
 
@@ -229,17 +277,22 @@ def _execute_with_resilience(
     retry_policy: RetryPolicy,
     circuit_breaker: CircuitBreaker | None,
     clock: Clock,
-) -> tuple[dict[str, Any] | None, TypedFault | None]:
+) -> tuple[dict[str, Any] | None, dict[str, str], TypedFault | None]:
     now = clock.now()
     if circuit_breaker and circuit_breaker.is_open(now):
-        return None, TypedFault(
-            kind=FaultKind.CIRCUIT_OPEN,
-            provider=provider_name,
-            message="Circuit breaker open; skipping live call.",
-            retryable=True,
+        return (
+            None,
+            {},
+            TypedFault(
+                kind=FaultKind.CIRCUIT_OPEN,
+                provider=provider_name,
+                message="Circuit breaker open; skipping live call.",
+                retryable=True,
+            ),
         )
 
     last_fault: TypedFault | None = None
+    last_headers: dict[str, str] = {}
     for attempt in range(1, retry_policy.max_attempts + 1):
         try:
             resp = client.get(
@@ -252,40 +305,113 @@ def _execute_with_resilience(
             last_fault = TypedFault(
                 kind=FaultKind.TIMEOUT,
                 provider=provider_name,
-                message=f"Request timed out: {exc}",
+                message=redact_secrets(f"Request timed out: {exc}"),
                 retryable=True,
             )
         except (ConnectionError, OSError, HttpNetworkError) as exc:
             last_fault = TypedFault(
                 kind=FaultKind.NETWORK_FAILURE,
                 provider=provider_name,
-                message=f"Network error: {exc}",
+                message=redact_secrets(f"Network error: {exc}"),
                 retryable=True,
             )
         else:
             code = resp.status_code
-            if code in (401, 403):
+            rl_headers = extract_rate_limit_headers(resp.headers)
+            last_headers = rl_headers
+
+            parsed_err_body: dict[str, Any] | None = None
+            try:
+                parsed_err_body = _parse_json(resp.body)
+            except (ValueError, json.JSONDecodeError):
+                parsed_err_body = None
+
+            if code == 401:
                 if circuit_breaker:
                     circuit_breaker.record_failure(clock.now())
-                return None, TypedFault(
-                    kind=FaultKind.INVALID_CREDENTIALS,
-                    provider=provider_name,
-                    message="Provider rejected credentials.",
-                    status_code=code,
-                    retryable=False,
+                mapped = (
+                    _map_json_error(
+                        parsed_err_body,
+                        status_code=code,
+                        provider_name=provider_name,
+                        rl_headers=rl_headers,
+                        now=clock.now(),
+                    )
+                    if parsed_err_body
+                    else None
                 )
-            if code == 404:
+                return (
+                    None,
+                    rl_headers,
+                    mapped
+                    or TypedFault(
+                        kind=FaultKind.INVALID_CREDENTIALS,
+                        provider=provider_name,
+                        message="Provider rejected credentials.",
+                        status_code=code,
+                        retryable=False,
+                        rate_limit_headers=rl_headers,
+                    ),
+                )
+
+            if code == 403:
+                if circuit_breaker:
+                    circuit_breaker.record_failure(clock.now())
+                mapped = (
+                    _map_json_error(
+                        parsed_err_body,
+                        status_code=code,
+                        provider_name=provider_name,
+                        rl_headers=rl_headers,
+                        now=clock.now(),
+                    )
+                    if parsed_err_body
+                    else None
+                )
+                return (
+                    None,
+                    rl_headers,
+                    mapped
+                    or TypedFault(
+                        kind=FaultKind.FORBIDDEN,
+                        provider=provider_name,
+                        message="Provider denied access (403).",
+                        status_code=code,
+                        retryable=False,
+                        rate_limit_headers=rl_headers,
+                    ),
+                )
+
+            if code in (404, 422):
                 if circuit_breaker:
                     circuit_breaker.record_success()
-                return None, TypedFault(
-                    kind=FaultKind.NO_RESULT,
-                    provider=provider_name,
-                    message="Service or stop not found.",
-                    status_code=code,
-                    retryable=False,
+                mapped = (
+                    _map_json_error(
+                        parsed_err_body,
+                        status_code=code,
+                        provider_name=provider_name,
+                        rl_headers=rl_headers,
+                        now=clock.now(),
+                    )
+                    if parsed_err_body
+                    else None
                 )
+                return (
+                    None,
+                    rl_headers,
+                    mapped
+                    or TypedFault(
+                        kind=FaultKind.NO_RESULT,
+                        provider=provider_name,
+                        message="Service or stop not found.",
+                        status_code=code,
+                        retryable=False,
+                        rate_limit_headers=rl_headers,
+                    ),
+                )
+
             if code == 429:
-                retry_after = _parse_retry_after(resp.headers)
+                retry_after = _parse_retry_after(resp.headers, now=clock.now())
                 last_fault = TypedFault(
                     kind=FaultKind.RATE_LIMIT,
                     provider=provider_name,
@@ -293,6 +419,7 @@ def _execute_with_resilience(
                     status_code=code,
                     retryable=True,
                     retry_after_seconds=retry_after,
+                    rate_limit_headers=rl_headers,
                 )
             elif 500 <= code < 600:
                 last_fault = TypedFault(
@@ -301,30 +428,51 @@ def _execute_with_resilience(
                     message=f"Provider returned {code}.",
                     status_code=code,
                     retryable=True,
+                    rate_limit_headers=rl_headers,
                 )
             elif 200 <= code < 300:
-                try:
-                    data = _parse_json(resp.body)
-                except (ValueError, json.JSONDecodeError) as exc:
+                if parsed_err_body is None:
                     if circuit_breaker:
                         circuit_breaker.record_failure(clock.now())
-                    return None, TypedFault(
-                        kind=FaultKind.SCHEMA_DRIFT,
-                        provider=provider_name,
-                        message=f"Malformed JSON payload: {exc}",
-                        status_code=code,
-                        retryable=False,
+                    return (
+                        None,
+                        rl_headers,
+                        TypedFault(
+                            kind=FaultKind.SCHEMA_DRIFT,
+                            provider=provider_name,
+                            message="Malformed JSON payload.",
+                            status_code=code,
+                            retryable=False,
+                            rate_limit_headers=rl_headers,
+                        ),
                     )
+                mapped_200 = _map_json_error(
+                    parsed_err_body,
+                    status_code=code,
+                    provider_name=provider_name,
+                    rl_headers=rl_headers,
+                    now=clock.now(),
+                )
+                if mapped_200 is not None:
+                    if mapped_200.kind in (FaultKind.INVALID_CREDENTIALS, FaultKind.CONFIG_OR_PLAN_RESTRICTED):
+                        if circuit_breaker:
+                            circuit_breaker.record_failure(clock.now())
+                    return None, rl_headers, mapped_200
                 if circuit_breaker:
                     circuit_breaker.record_success()
-                return data, None
+                return parsed_err_body, rl_headers, None
             else:
-                return None, TypedFault(
-                    kind=FaultKind.SCHEMA_DRIFT,
-                    provider=provider_name,
-                    message=f"Unexpected HTTP status {code}.",
-                    status_code=code,
-                    retryable=False,
+                return (
+                    None,
+                    rl_headers,
+                    TypedFault(
+                        kind=FaultKind.SCHEMA_DRIFT,
+                        provider=provider_name,
+                        message=f"Unexpected HTTP status {code}.",
+                        status_code=code,
+                        retryable=False,
+                        rate_limit_headers=rl_headers,
+                    ),
                 )
 
         if attempt < retry_policy.max_attempts and last_fault and last_fault.retryable:
@@ -334,121 +482,143 @@ def _execute_with_resilience(
 
     if circuit_breaker and last_fault:
         circuit_breaker.record_failure(clock.now())
-    return None, last_fault
+    return None, last_headers, last_fault
 
 
-def fetch_train(
-    query: ArrivalQuery,
-    client: HttpClient,
-    *,
-    base_url: str = "https://train-provider.redacted.invalid",
-    headers: Mapping[str, str] | None = None,
-    retry_policy: RetryPolicy | None = None,
-    circuit_breaker: CircuitBreaker | None = None,
-    deduplicator: QueryDeduplicator | None = None,
-    polling_tracker: PollingTracker | None = None,
-    clock: Clock | None = None,
-) -> FetchResult:
-    """Fetch and map a train arrival observation or typed fault."""
-    clk = clock or SystemClock()
-    now = clk.now()
-    if polling_tracker:
-        completed_obs = polling_tracker.get_completed(query)
-        if completed_obs is not None:
-            return FetchResult(
-                ok=True,
-                observation=completed_obs,
-                skipped_completed=True,
-            )
-
-    if deduplicator:
-        cached = deduplicator.get(query, now)
-        if cached is not None:
-            return cached
-
-    policy = retry_policy or RetryPolicy()
-    params = {
-        "trainNumber": query.service_number,
-        "originServiceDate": query.service_date,
-        "destination": query.destination,
+def _map_railradar_status(raw_status: Any, *, skipped: bool = False) -> ArrivalStatus:
+    if skipped:
+        return ArrivalStatus.SKIPPED_STOP
+    s = str(raw_status or "UNKNOWN").strip().upper()
+    mapping = {
+        "ON_TIME": ArrivalStatus.ON_TIME,
+        "ONTIME": ArrivalStatus.ON_TIME,
+        "RIGHT_TIME": ArrivalStatus.ON_TIME,
+        "RUNNING": ArrivalStatus.ON_TIME,
+        "DELAYED": ArrivalStatus.DELAYED,
+        "LATE": ArrivalStatus.DELAYED,
+        "ARRIVED": ArrivalStatus.ARRIVED,
+        "CANCELLED": ArrivalStatus.CANCELLED,
+        "PARTIALLY_CANCELLED": ArrivalStatus.CANCELLED,
+        "DIVERTED": ArrivalStatus.DIVERTED,
+        "RESCHEDULED": ArrivalStatus.RESCHEDULED,
+        "SKIPPED": ArrivalStatus.SKIPPED_STOP,
+        "SKIPPED_STOP": ArrivalStatus.SKIPPED_STOP,
+        "SCHEDULED": ArrivalStatus.SCHEDULED,
     }
-    if query.stop_sequence is not None:
-        params["stopSequence"] = query.stop_sequence
+    return mapping.get(s, ArrivalStatus.UNKNOWN)
 
-    data, fault = _execute_with_resilience(
-        provider_name="TRAIN_ADAPTER",
-        url=f"{base_url.rstrip('/')}/trains/status",
-        params=params,
-        headers=headers,
-        client=client,
-        retry_policy=policy,
-        circuit_breaker=circuit_breaker,
-        clock=clk,
+
+def _parse_railradar_payload(
+    data: dict[str, Any],
+    query: ArrivalQuery,
+    now: datetime,
+    rl_headers: dict[str, str],
+) -> FetchResult:
+    if data.get("success") is False:
+        err = data.get("error") if isinstance(data.get("error"), dict) else {}
+        code_str = str(err.get("code", "")).upper()
+        msg = redact_secrets(str(err.get("message", "RailRadar returned an error.")))
+        kind = (
+            FaultKind.TRAIN_NOT_RUNNING
+            if code_str == "TRAIN_NOT_RUNNING"
+            else FaultKind.NO_RESULT
+            if code_str in ("TRAIN_NOT_FOUND", "HISTORICAL_NOT_INCLUDED")
+            else FaultKind.SCHEMA_DRIFT
+        )
+        return FetchResult(
+            ok=False,
+            fault=TypedFault(
+                kind=kind,
+                provider="TRAIN_ADAPTER",
+                message=msg,
+                retryable=False,
+                rate_limit_headers=rl_headers,
+            ),
+            rate_limit_headers=rl_headers,
+            top_level_keys=tuple(data.keys()),
+        )
+
+    inner = data.get("data") if isinstance(data.get("data"), dict) else data
+    meta = data.get("meta") if isinstance(data.get("meta"), dict) else {}
+    resp_train = inner.get("trainNumber") or inner.get("train_number")
+    if resp_train is not None and str(resp_train) != query.service_number:
+        return FetchResult(
+            ok=False,
+            fault=TypedFault(
+                kind=FaultKind.NO_RESULT,
+                provider="TRAIN_ADAPTER",
+                message=f"Mismatched train number {resp_train} for query {query.service_number}.",
+                retryable=False,
+                rate_limit_headers=rl_headers,
+            ),
+            rate_limit_headers=rl_headers,
+            top_level_keys=tuple(data.keys()),
+        )
+
+    resp_date = (
+        inner.get("originServiceDate")
+        or inner.get("journeyDate")
+        or inner.get("startDate")
     )
-    if fault is not None or data is None:
-        return FetchResult(ok=False, fault=fault)
+    if resp_date is not None and str(resp_date) != query.service_date:
+        return FetchResult(
+            ok=False,
+            fault=TypedFault(
+                kind=FaultKind.NO_RESULT,
+                provider="TRAIN_ADAPTER",
+                message=f"Mismatched origin service date {resp_date} for query {query.service_date}.",
+                retryable=False,
+                rate_limit_headers=rl_headers,
+            ),
+            rate_limit_headers=rl_headers,
+            top_level_keys=tuple(data.get("data", data).keys()) if "data" in data else tuple(data.keys()),
+        )
 
-    try:
-        resp_train = data.get("trainNumber")
-        if resp_train is not None and str(resp_train) != query.service_number:
+    stops = inner.get("stops")
+    if not isinstance(stops, list):
+        stops = inner.get("route")
+    stop_record: dict[str, Any] = inner
+    if isinstance(stops, list):
+        matched = []
+        for s in stops:
+            if not isinstance(s, dict):
+                continue
+            code = str(s.get("stationCode") or s.get("station_code") or "").upper()
+            seq = s.get("stopSequence", s.get("stop_number", s.get("sequence")))
+            if code == query.destination.upper() and (
+                query.stop_sequence is None or seq == query.stop_sequence
+            ):
+                matched.append(s)
+        if not matched:
             return FetchResult(
                 ok=False,
                 fault=TypedFault(
                     kind=FaultKind.NO_RESULT,
                     provider="TRAIN_ADAPTER",
-                    message=f"Mismatched train number {resp_train} for query {query.service_number}.",
+                    message=f"Destination stop {query.destination} not found in train route.",
                     retryable=False,
+                    rate_limit_headers=rl_headers,
                 ),
+                rate_limit_headers=rl_headers,
+                top_level_keys=tuple(data.keys()),
             )
-        resp_date = data.get("originServiceDate")
-        if resp_date is not None and str(resp_date) != query.service_date:
+        if len(matched) > 1 and query.stop_sequence is None:
             return FetchResult(
                 ok=False,
                 fault=TypedFault(
                     kind=FaultKind.NO_RESULT,
                     provider="TRAIN_ADAPTER",
-                    message=f"Mismatched origin service date {resp_date} for query {query.service_date}.",
+                    message=f"Multiple stops match {query.destination}; stop_sequence is required.",
                     retryable=False,
+                    rate_limit_headers=rl_headers,
                 ),
+                rate_limit_headers=rl_headers,
+                top_level_keys=tuple(data.keys()),
             )
-
-        stops = data.get("stops")
-        stop_record: dict[str, Any] = data
-        if isinstance(stops, list):
-            matched = [
-                s
-                for s in stops
-                if str(s.get("stationCode", "")).upper() == query.destination.upper()
-                and (
-                    query.stop_sequence is None
-                    or s.get("stopSequence") == query.stop_sequence
-                )
-            ]
-            if not matched:
-                return FetchResult(
-                    ok=False,
-                    fault=TypedFault(
-                        kind=FaultKind.NO_RESULT,
-                        provider="TRAIN_ADAPTER",
-                        message=f"Destination stop {query.destination} not found in train route.",
-                        retryable=False,
-                    ),
-                )
-            if len(matched) > 1 and query.stop_sequence is None:
-                return FetchResult(
-                    ok=False,
-                    fault=TypedFault(
-                        kind=FaultKind.NO_RESULT,
-                        provider="TRAIN_ADAPTER",
-                        message=f"Multiple stops match {query.destination}; stop_sequence is required.",
-                        retryable=False,
-                    ),
-                )
-            stop_record = matched[0]
-        elif (
-            data.get("stationCode") is not None
-            and str(data.get("stationCode")).upper() != query.destination.upper()
-        ):
+        stop_record = matched[0]
+    else:
+        single_code = inner.get("stationCode") or inner.get("station_code")
+        if single_code is not None and str(single_code).upper() != query.destination.upper():
             return FetchResult(
                 ok=False,
                 fault=TypedFault(
@@ -456,35 +626,69 @@ def fetch_train(
                     provider="TRAIN_ADAPTER",
                     message=f"Destination stop {query.destination} did not match response.",
                     retryable=False,
+                    rate_limit_headers=rl_headers,
                 ),
+                rate_limit_headers=rl_headers,
+                top_level_keys=tuple(data.keys()),
             )
 
-        # Missing timestamps remain None (unknown); never substitute current time or 0 delay
-        scheduled_at = _parse_dt(stop_record.get("scheduledAt"))
-        estimated_at = _parse_dt(stop_record.get("estimatedAt"))
-        actual_at = _parse_dt(stop_record.get("actualAt"))
-        observed_at = _parse_dt(data.get("observedAt"))
-        raw_status = str(stop_record.get("status", data.get("status", "UNKNOWN"))).upper()
-        status = ArrivalStatus(raw_status)
-        source = str(data.get("source", "LIVE_TRAIN_API"))
-        is_mock = bool(data.get("isMock", False))
-    except (KeyError, ValueError, TypeError) as exc:
-        return FetchResult(
-            ok=False,
-            fault=TypedFault(
-                kind=FaultKind.SCHEMA_DRIFT,
-                provider="TRAIN_ADAPTER",
-                message=f"Train payload schema error: {exc}",
-                retryable=False,
-            ),
-        )
+    exceptions = inner.get("exceptions") or []
+    exc_status: ArrivalStatus | None = None
+    if isinstance(exceptions, list) and exceptions:
+        first_exc = exceptions[0] if isinstance(exceptions[0], dict) else {"type": str(exceptions[0])}
+        exc_type = str(first_exc.get("type", first_exc.get("status", ""))).upper()
+        if "CANCEL" in exc_type:
+            exc_status = ArrivalStatus.CANCELLED
+        elif "DIVERT" in exc_type:
+            exc_status = ArrivalStatus.DIVERTED
+        elif "RESCHED" in exc_type:
+            exc_status = ArrivalStatus.RESCHEDULED
+
+    scheduled_at = _parse_dt(
+        stop_record.get("scheduledAt")
+        or stop_record.get("scheduledArrival")
+        or stop_record.get("sta")
+    )
+    estimated_at = _parse_dt(
+        stop_record.get("estimatedAt")
+        or stop_record.get("estimatedArrival")
+        or stop_record.get("eta")
+    )
+    actual_at = _parse_dt(
+        stop_record.get("actualAt")
+        or stop_record.get("actualArrival")
+        or stop_record.get("ata")
+    )
+    observed_at = _parse_dt(
+        inner.get("observedAt")
+        or inner.get("lastUpdatedAt")
+        or inner.get("updatedAt")
+        or meta.get("observedAt")
+        or meta.get("timestamp")
+    )
+    skipped = bool(stop_record.get("skipped", False))
+    status = exc_status or _map_railradar_status(
+        stop_record.get("status")
+        or inner.get("status")
+        or inner.get("runningStatus"),
+        skipped=skipped,
+    )
+    is_mock = bool(data.get("isMock", inner.get("isMock", False)))
+    source = str(
+        data.get("source")
+        or inner.get("source")
+        or ("MOCK_TRAIN_API" if is_mock else "RAILRADAR")
+    )
+    stop_seq = stop_record.get(
+        "stopSequence", stop_record.get("stop_number", stop_record.get("sequence"))
+    )
 
     obs = ArrivalObservation(
         arrival_id=query.arrival_id,
         mode=Mode.TRAIN,
         source=source,
-        service_number=str(data.get("trainNumber", query.service_number)),
-        service_date=str(data.get("originServiceDate", query.service_date)),
+        service_number=str(resp_train or query.service_number),
+        service_date=str(resp_date or query.service_date),
         destination=query.destination.upper(),
         scheduled_at=scheduled_at,
         estimated_at=estimated_at,
@@ -492,27 +696,150 @@ def fetch_train(
         status=status,
         observed_at=observed_at,
         received_at=now,
-        sequence=data.get("sequence"),
+        sequence=data.get("sequence", inner.get("sequence")),
         terminal_or_platform=stop_record.get("platform"),
         is_mock=is_mock,
         raw_provenance={
-            "overnight": bool(data.get("overnight", False)),
-            "stopSequence": stop_record.get("stopSequence"),
+            "overnight": bool(inner.get("overnight", False)),
+            "stopSequence": stop_seq,
+            "exceptions": exceptions if isinstance(exceptions, list) else [],
         },
     )
-    res = FetchResult(ok=True, observation=obs)
-    if deduplicator:
-        deduplicator.put(query, now, res)
-    if polling_tracker:
-        polling_tracker.record(query, obs)
-    return res
+    return FetchResult(
+        ok=True,
+        observation=obs,
+        rate_limit_headers=rl_headers,
+        top_level_keys=tuple(data.keys()),
+    )
 
 
-def fetch_flight(
+def _map_aviationstack_status(raw_status: Any) -> tuple[ArrivalStatus, bool]:
+    s = str(raw_status or "UNKNOWN").strip().lower()
+    if s == "landed":
+        return ArrivalStatus.ARRIVED, True
+    mapping = {
+        "scheduled": ArrivalStatus.SCHEDULED,
+        "active": ArrivalStatus.IN_FLIGHT,
+        "en-route": ArrivalStatus.IN_FLIGHT,
+        "on_time": ArrivalStatus.ON_TIME,
+        "delayed": ArrivalStatus.DELAYED,
+        "arrived": ArrivalStatus.ARRIVED,
+        "cancelled": ArrivalStatus.CANCELLED,
+        "diverted": ArrivalStatus.DIVERTED,
+        "rescheduled": ArrivalStatus.RESCHEDULED,
+        "incident": ArrivalStatus.INCIDENT,
+    }
+    return mapping.get(s, ArrivalStatus.UNKNOWN), False
+
+
+def _parse_aviationstack_payload(
+    data: dict[str, Any],
+    query: ArrivalQuery,
+    now: datetime,
+    rl_headers: dict[str, str],
+) -> FetchResult:
+    rows = data.get("data")
+    if not isinstance(rows, list):
+        raise ValueError("Missing data[] in Aviationstack payload")
+
+    q_svc = _normalize_iata(query.service_number)
+    matched: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        arrival = row.get("arrival") if isinstance(row.get("arrival"), dict) else {}
+        flight = row.get("flight") if isinstance(row.get("flight"), dict) else {}
+        arr_iata = str(arrival.get("iata") or "").upper()
+        if arr_iata and arr_iata != query.destination.upper():
+            continue
+        row_date = row.get("flight_date")
+        if row_date and str(row_date) != query.service_date:
+            continue
+        flight_iata = _normalize_iata(str(flight.get("iata") or ""))
+        flight_num = _normalize_iata(str(flight.get("number") or ""))
+        codeshared = flight.get("codeshared") if isinstance(flight.get("codeshared"), dict) else {}
+        cs_iata = _normalize_iata(str(codeshared.get("flight_iata") or ""))
+        if q_svc in (flight_iata, flight_num, cs_iata) or not (flight_iata or flight_num):
+            matched.append(row)
+
+    if not matched:
+        return FetchResult(
+            ok=False,
+            fault=TypedFault(
+                kind=FaultKind.NO_RESULT,
+                provider="FLIGHT_ADAPTER",
+                message=f"No Aviationstack row matching {query.service_number} at {query.destination} on {query.service_date}.",
+                retryable=False,
+                rate_limit_headers=rl_headers,
+            ),
+            rate_limit_headers=rl_headers,
+            top_level_keys=tuple(data.keys()),
+        )
+
+    row = matched[0]
+    arrival = row.get("arrival") if isinstance(row.get("arrival"), dict) else {}
+    flight = row.get("flight") if isinstance(row.get("flight"), dict) else {}
+    codeshared = flight.get("codeshared") if isinstance(flight.get("codeshared"), dict) else {}
+
+    marketed_iata = str(flight.get("iata") or query.service_number).upper()
+    if codeshared:
+        operating_service = str(
+            codeshared.get("flight_iata")
+            or f"{codeshared.get('airline_iata', '')}{codeshared.get('flight_number', '')}"
+            or marketed_iata
+        ).upper()
+        aliases = (marketed_iata,) if marketed_iata and marketed_iata != operating_service else ()
+    else:
+        operating_service = marketed_iata
+        aliases = ()
+
+    scheduled_at = _parse_dt(arrival.get("scheduled"))
+    estimated_at = _parse_dt(arrival.get("estimated"))
+    actual_at = _parse_dt(arrival.get("actual"))
+    observed_at = _parse_dt(row.get("observed_at") or arrival.get("observed_at"))
+    status, landed_only = _map_aviationstack_status(row.get("flight_status"))
+    is_mock = bool(data.get("isMock", row.get("isMock", False)))
+    source = str(data.get("source") or ("MOCK_FLIGHT_API" if is_mock else "AVIATIONSTACK"))
+
+    obs = ArrivalObservation(
+        arrival_id=query.arrival_id,
+        mode=Mode.FLIGHT,
+        source=source,
+        service_number=operating_service,
+        service_date=str(row.get("flight_date") or query.service_date),
+        destination=str(arrival.get("iata") or query.destination).upper(),
+        scheduled_at=scheduled_at,
+        estimated_at=estimated_at,
+        actual_at=actual_at,
+        status=status,
+        observed_at=observed_at,
+        received_at=now,
+        terminal_or_platform=arrival.get("terminal"),
+        operating_service=operating_service,
+        codeshare_aliases=aliases,
+        baggage_ready=False,  # Aviationstack landing never establishes baggage readiness
+        is_mock=is_mock,
+        raw_provenance={
+            "gate": arrival.get("gate"),
+            "delay": arrival.get("delay"),
+            "landedOnly": landed_only,
+            "codeshared": bool(codeshared),
+        },
+    )
+    return FetchResult(
+        ok=True,
+        observation=obs,
+        rate_limit_headers=rl_headers,
+        top_level_keys=tuple(data.keys()),
+    )
+
+
+def fetch_train(
     query: ArrivalQuery,
     client: HttpClient,
     *,
-    base_url: str = "https://flight-provider.redacted.invalid",
+    base_url: str = "https://api.railradar.in",
+    api_key: str | None = None,
     headers: Mapping[str, str] | None = None,
     retry_policy: RetryPolicy | None = None,
     circuit_breaker: CircuitBreaker | None = None,
@@ -520,7 +847,7 @@ def fetch_flight(
     polling_tracker: PollingTracker | None = None,
     clock: Clock | None = None,
 ) -> FetchResult:
-    """Fetch and map a flight arrival observation or typed fault."""
+    """Fetch and map a train arrival observation or typed fault (RailRadar + mock formats)."""
     clk = clock or SystemClock()
     now = clk.now()
     if polling_tracker:
@@ -538,17 +865,227 @@ def fetch_flight(
             return cached
 
     policy = retry_policy or RetryPolicy()
-    params = {
-        "flightNumber": query.service_number,
-        "serviceDate": query.service_date,
-        "destination": query.destination,
-    }
-    if query.operating_carrier:
-        params["operatingCarrier"] = query.operating_carrier
+    req_headers = dict(headers) if headers else {}
+    if api_key and "authorization" not in {k.lower() for k in req_headers}:
+        req_headers["Authorization"] = f"Bearer {api_key}"
 
-    data, fault = _execute_with_resilience(
+    params: dict[str, Any] = {
+        "date": query.service_date,
+        "haltsOnly": "true",
+        "authoritative": "false",
+    }
+    if query.stop_sequence is not None:
+        params["stopSequence"] = query.stop_sequence
+
+    url = f"{base_url.rstrip('/')}/v1/trains/{urllib.parse.quote(query.service_number)}/live"
+    data, rl_headers, fault = _execute_with_resilience(
+        provider_name="TRAIN_ADAPTER",
+        url=url,
+        params=params,
+        headers=req_headers or None,
+        client=client,
+        retry_policy=policy,
+        circuit_breaker=circuit_breaker,
+        clock=clk,
+    )
+    if fault is not None or data is None:
+        return FetchResult(ok=False, fault=fault, rate_limit_headers=rl_headers)
+
+    try:
+        if "success" in data or isinstance(data.get("data"), dict):
+            res = _parse_railradar_payload(data, query, now, rl_headers)
+        else:
+            resp_train = data.get("trainNumber")
+            if resp_train is not None and str(resp_train) != query.service_number:
+                return FetchResult(
+                    ok=False,
+                    fault=TypedFault(
+                        kind=FaultKind.NO_RESULT,
+                        provider="TRAIN_ADAPTER",
+                        message=f"Mismatched train number {resp_train} for query {query.service_number}.",
+                        retryable=False,
+                        rate_limit_headers=rl_headers,
+                    ),
+                    rate_limit_headers=rl_headers,
+                    top_level_keys=tuple(data.keys()),
+                )
+            resp_date = data.get("originServiceDate")
+            if resp_date is not None and str(resp_date) != query.service_date:
+                return FetchResult(
+                    ok=False,
+                    fault=TypedFault(
+                        kind=FaultKind.NO_RESULT,
+                        provider="TRAIN_ADAPTER",
+                        message=f"Mismatched origin service date {resp_date} for query {query.service_date}.",
+                        retryable=False,
+                        rate_limit_headers=rl_headers,
+                    ),
+                    rate_limit_headers=rl_headers,
+                    top_level_keys=tuple(data.keys()),
+                )
+
+            stops = data.get("stops")
+            stop_record: dict[str, Any] = data
+            if isinstance(stops, list):
+                matched = [
+                    s
+                    for s in stops
+                    if str(s.get("stationCode", "")).upper() == query.destination.upper()
+                    and (
+                        query.stop_sequence is None
+                        or s.get("stopSequence") == query.stop_sequence
+                    )
+                ]
+                if not matched:
+                    return FetchResult(
+                        ok=False,
+                        fault=TypedFault(
+                            kind=FaultKind.NO_RESULT,
+                            provider="TRAIN_ADAPTER",
+                            message=f"Destination stop {query.destination} not found in train route.",
+                            retryable=False,
+                            rate_limit_headers=rl_headers,
+                        ),
+                        rate_limit_headers=rl_headers,
+                        top_level_keys=tuple(data.keys()),
+                    )
+                if len(matched) > 1 and query.stop_sequence is None:
+                    return FetchResult(
+                        ok=False,
+                        fault=TypedFault(
+                            kind=FaultKind.NO_RESULT,
+                            provider="TRAIN_ADAPTER",
+                            message=f"Multiple stops match {query.destination}; stop_sequence is required.",
+                            retryable=False,
+                            rate_limit_headers=rl_headers,
+                        ),
+                        rate_limit_headers=rl_headers,
+                        top_level_keys=tuple(data.keys()),
+                    )
+                stop_record = matched[0]
+            elif (
+                data.get("stationCode") is not None
+                and str(data.get("stationCode")).upper() != query.destination.upper()
+            ):
+                return FetchResult(
+                    ok=False,
+                    fault=TypedFault(
+                        kind=FaultKind.NO_RESULT,
+                        provider="TRAIN_ADAPTER",
+                        message=f"Destination stop {query.destination} did not match response.",
+                        retryable=False,
+                        rate_limit_headers=rl_headers,
+                    ),
+                    rate_limit_headers=rl_headers,
+                    top_level_keys=tuple(data.keys()),
+                )
+
+            scheduled_at = _parse_dt(stop_record.get("scheduledAt"))
+            estimated_at = _parse_dt(stop_record.get("estimatedAt"))
+            actual_at = _parse_dt(stop_record.get("actualAt"))
+            observed_at = _parse_dt(data.get("observedAt"))
+            raw_status = str(stop_record.get("status", data.get("status", "UNKNOWN"))).upper()
+            status = ArrivalStatus(raw_status)
+            source = str(data.get("source", "LIVE_TRAIN_API"))
+            is_mock = bool(data.get("isMock", False))
+
+            obs = ArrivalObservation(
+                arrival_id=query.arrival_id,
+                mode=Mode.TRAIN,
+                source=source,
+                service_number=str(data.get("trainNumber", query.service_number)),
+                service_date=str(data.get("originServiceDate", query.service_date)),
+                destination=query.destination.upper(),
+                scheduled_at=scheduled_at,
+                estimated_at=estimated_at,
+                actual_at=actual_at,
+                status=status,
+                observed_at=observed_at,
+                received_at=now,
+                sequence=data.get("sequence"),
+                terminal_or_platform=stop_record.get("platform"),
+                is_mock=is_mock,
+                raw_provenance={
+                    "overnight": bool(data.get("overnight", False)),
+                    "stopSequence": stop_record.get("stopSequence"),
+                },
+            )
+            res = FetchResult(
+                ok=True,
+                observation=obs,
+                rate_limit_headers=rl_headers,
+                top_level_keys=tuple(data.keys()),
+            )
+    except (KeyError, ValueError, TypeError) as exc:
+        return FetchResult(
+            ok=False,
+            fault=TypedFault(
+                kind=FaultKind.SCHEMA_DRIFT,
+                provider="TRAIN_ADAPTER",
+                message=redact_secrets(f"Train payload schema error: {exc}"),
+                retryable=False,
+                rate_limit_headers=rl_headers,
+            ),
+            rate_limit_headers=rl_headers,
+            top_level_keys=tuple(data.keys()),
+        )
+
+    if res.ok and res.observation:
+        if deduplicator:
+            deduplicator.put(query, now, res)
+        if polling_tracker:
+            polling_tracker.record(query, res.observation)
+    return res
+
+
+def fetch_flight(
+    query: ArrivalQuery,
+    client: HttpClient,
+    *,
+    base_url: str = "https://api.aviationstack.com/v1",
+    api_key: str | None = None,
+    free_tier_mode: bool = True,
+    headers: Mapping[str, str] | None = None,
+    retry_policy: RetryPolicy | None = None,
+    circuit_breaker: CircuitBreaker | None = None,
+    deduplicator: QueryDeduplicator | None = None,
+    polling_tracker: PollingTracker | None = None,
+    clock: Clock | None = None,
+) -> FetchResult:
+    """Fetch and map a flight arrival observation or typed fault (Aviationstack + mock formats)."""
+    clk = clock or SystemClock()
+    now = clk.now()
+    if polling_tracker:
+        completed_obs = polling_tracker.get_completed(query)
+        if completed_obs is not None:
+            return FetchResult(
+                ok=True,
+                observation=completed_obs,
+                skipped_completed=True,
+            )
+
+    if deduplicator:
+        cached = deduplicator.get(query, now)
+        if cached is not None:
+            return cached
+
+    policy = retry_policy or RetryPolicy()
+    clean_svc = _normalize_iata(query.service_number)
+    params: dict[str, Any] = {
+        "arr_iata": query.destination.upper(),
+    }
+    if clean_svc.isdigit():
+        params["flight_number"] = clean_svc
+    else:
+        params["flight_iata"] = clean_svc
+    if api_key:
+        params["access_key"] = api_key
+    if not free_tier_mode:
+        params["flight_date"] = query.service_date
+
+    data, rl_headers, fault = _execute_with_resilience(
         provider_name="FLIGHT_ADAPTER",
-        url=f"{base_url.rstrip('/')}/flights/status",
+        url=f"{base_url.rstrip('/')}/flights",
         params=params,
         headers=headers,
         client=client,
@@ -557,117 +1094,132 @@ def fetch_flight(
         clock=clk,
     )
     if fault is not None or data is None:
-        return FetchResult(ok=False, fault=fault)
+        return FetchResult(ok=False, fault=fault, rate_limit_headers=rl_headers)
 
     try:
-        flight_record: dict[str, Any] = data
-        if isinstance(data.get("flights"), list):
-            q_svc = query.service_number.upper()
-            matched_flights = [
-                f
-                for f in data["flights"]
-                if str(f.get("destination", "")).upper() == query.destination.upper()
-                and str(f.get("serviceDate", query.service_date)) == query.service_date
-                and (
-                    str(f.get("operatingService", "")).upper() == q_svc
-                    or q_svc in [str(a).upper() for a in f.get("codeshareAliases", [])]
-                )
-            ]
-            if not matched_flights:
+        if isinstance(data.get("data"), list):
+            res = _parse_aviationstack_payload(data, query, now, rl_headers)
+        else:
+            flight_record: dict[str, Any] = data
+            if isinstance(data.get("flights"), list):
+                q_svc = query.service_number.upper()
+                matched_flights = [
+                    f
+                    for f in data["flights"]
+                    if str(f.get("destination", "")).upper() == query.destination.upper()
+                    and str(f.get("serviceDate", query.service_date)) == query.service_date
+                    and (
+                        str(f.get("operatingService", "")).upper() == q_svc
+                        or q_svc in [str(a).upper() for a in f.get("codeshareAliases", [])]
+                    )
+                ]
+                if not matched_flights:
+                    return FetchResult(
+                        ok=False,
+                        fault=TypedFault(
+                            kind=FaultKind.NO_RESULT,
+                            provider="FLIGHT_ADAPTER",
+                            message=f"No matching operating flight for {query.service_number} at {query.destination}.",
+                            retryable=False,
+                            rate_limit_headers=rl_headers,
+                        ),
+                        rate_limit_headers=rl_headers,
+                        top_level_keys=tuple(data.keys()),
+                    )
+                flight_record = matched_flights[0]
+
+            resp_dest = flight_record.get("destination")
+            if resp_dest is not None and str(resp_dest).upper() != query.destination.upper():
                 return FetchResult(
                     ok=False,
                     fault=TypedFault(
                         kind=FaultKind.NO_RESULT,
                         provider="FLIGHT_ADAPTER",
-                        message=f"No matching operating flight for {query.service_number} at {query.destination}.",
+                        message=f"Mismatched destination airport {resp_dest} for query {query.destination}.",
                         retryable=False,
+                        rate_limit_headers=rl_headers,
                     ),
+                    rate_limit_headers=rl_headers,
+                    top_level_keys=tuple(data.keys()),
                 )
-            flight_record = matched_flights[0]
+            resp_date = flight_record.get("serviceDate")
+            if resp_date is not None and str(resp_date) != query.service_date:
+                return FetchResult(
+                    ok=False,
+                    fault=TypedFault(
+                        kind=FaultKind.NO_RESULT,
+                        provider="FLIGHT_ADAPTER",
+                        message=f"Mismatched service date {resp_date} for query {query.service_date}.",
+                        retryable=False,
+                        rate_limit_headers=rl_headers,
+                    ),
+                    rate_limit_headers=rl_headers,
+                    top_level_keys=tuple(data.keys()),
+                )
 
-        resp_dest = flight_record.get("destination")
-        if resp_dest is not None and str(resp_dest).upper() != query.destination.upper():
-            return FetchResult(
-                ok=False,
-                fault=TypedFault(
-                    kind=FaultKind.NO_RESULT,
-                    provider="FLIGHT_ADAPTER",
-                    message=f"Mismatched destination airport {resp_dest} for query {query.destination}.",
-                    retryable=False,
-                ),
-            )
-        resp_date = flight_record.get("serviceDate")
-        if resp_date is not None and str(resp_date) != query.service_date:
-            return FetchResult(
-                ok=False,
-                fault=TypedFault(
-                    kind=FaultKind.NO_RESULT,
-                    provider="FLIGHT_ADAPTER",
-                    message=f"Mismatched service date {resp_date} for query {query.service_date}.",
-                    retryable=False,
-                ),
-            )
+            scheduled_at = _parse_dt(flight_record.get("scheduledAt"))
+            estimated_at = _parse_dt(flight_record.get("estimatedAt"))
+            actual_at = _parse_dt(flight_record.get("actualAt"))
+            observed_at = _parse_dt(flight_record.get("observedAt") or data.get("observedAt"))
+            status, landed_only = _map_aviationstack_status(flight_record.get("status", "UNKNOWN"))
+            if not landed_only and flight_record.get("divertedTo"):
+                status = ArrivalStatus.DIVERTED
+            operating_service = str(flight_record.get("operatingService", query.service_number))
+            aliases = tuple(str(a) for a in flight_record.get("codeshareAliases", []))
+            source = str(flight_record.get("source", data.get("source", "LIVE_FLIGHT_API")))
+            is_mock = bool(flight_record.get("isMock", data.get("isMock", False)))
+            baggage_ready = bool(flight_record.get("baggageClaimReady", False))
 
-        # Missing timestamps remain None (unknown); never substitute current time or 0 delay
-        scheduled_at = _parse_dt(flight_record.get("scheduledAt"))
-        estimated_at = _parse_dt(flight_record.get("estimatedAt"))
-        actual_at = _parse_dt(flight_record.get("actualAt"))
-        observed_at = _parse_dt(flight_record.get("observedAt") or data.get("observedAt"))
-        raw_status = str(flight_record.get("status", "UNKNOWN")).upper()
-        landed_only = raw_status == "LANDED"
-        if landed_only:
-            status = ArrivalStatus.ARRIVED
-        elif flight_record.get("divertedTo"):
-            status = ArrivalStatus.DIVERTED
-        else:
-            status = ArrivalStatus(raw_status)
-        operating_service = str(flight_record.get("operatingService", query.service_number))
-        aliases = tuple(str(a) for a in flight_record.get("codeshareAliases", []))
-        source = str(flight_record.get("source", data.get("source", "LIVE_FLIGHT_API")))
-        is_mock = bool(flight_record.get("isMock", data.get("isMock", False)))
-        # Landing NEVER establishes baggage collection or guest readiness
-        baggage_ready = bool(flight_record.get("baggageClaimReady", False))
+            obs = ArrivalObservation(
+                arrival_id=query.arrival_id,
+                mode=Mode.FLIGHT,
+                source=source,
+                service_number=operating_service,
+                service_date=str(flight_record.get("serviceDate", query.service_date)),
+                destination=str(flight_record.get("destination", query.destination)).upper(),
+                scheduled_at=scheduled_at,
+                estimated_at=estimated_at,
+                actual_at=actual_at,
+                status=status,
+                observed_at=observed_at,
+                received_at=now,
+                sequence=flight_record.get("sequence", data.get("sequence")),
+                terminal_or_platform=flight_record.get("terminal"),
+                operating_service=operating_service,
+                codeshare_aliases=aliases,
+                baggage_ready=baggage_ready,
+                is_mock=is_mock,
+                raw_provenance={
+                    "divertedTo": flight_record.get("divertedTo"),
+                    "terminalChanged": bool(flight_record.get("terminalChanged", False)),
+                    "landedOnly": landed_only,
+                },
+            )
+            res = FetchResult(
+                ok=True,
+                observation=obs,
+                rate_limit_headers=rl_headers,
+                top_level_keys=tuple(data.keys()),
+            )
     except (KeyError, ValueError, TypeError) as exc:
         return FetchResult(
             ok=False,
             fault=TypedFault(
                 kind=FaultKind.SCHEMA_DRIFT,
                 provider="FLIGHT_ADAPTER",
-                message=f"Flight payload schema error: {exc}",
+                message=redact_secrets(f"Flight payload schema error: {exc}"),
                 retryable=False,
+                rate_limit_headers=rl_headers,
             ),
+            rate_limit_headers=rl_headers,
+            top_level_keys=tuple(data.keys()),
         )
 
-    obs = ArrivalObservation(
-        arrival_id=query.arrival_id,
-        mode=Mode.FLIGHT,
-        source=source,
-        service_number=operating_service,
-        service_date=str(flight_record.get("serviceDate", query.service_date)),
-        destination=str(flight_record.get("destination", query.destination)).upper(),
-        scheduled_at=scheduled_at,
-        estimated_at=estimated_at,
-        actual_at=actual_at,
-        status=status,
-        observed_at=observed_at,
-        received_at=now,
-        sequence=flight_record.get("sequence", data.get("sequence")),
-        terminal_or_platform=flight_record.get("terminal"),
-        operating_service=operating_service,
-        codeshare_aliases=aliases,
-        baggage_ready=baggage_ready,
-        is_mock=is_mock,
-        raw_provenance={
-            "divertedTo": flight_record.get("divertedTo"),
-            "terminalChanged": bool(flight_record.get("terminalChanged", False)),
-            "landedOnly": landed_only,
-        },
-    )
-    res = FetchResult(ok=True, observation=obs)
-    if deduplicator:
-        deduplicator.put(query, now, res)
-    if polling_tracker:
-        polling_tracker.record(query, obs)
+    if res.ok and res.observation:
+        if deduplicator:
+            deduplicator.put(query, now, res)
+        if polling_tracker:
+            polling_tracker.record(query, res.observation)
     return res
 
 

@@ -56,6 +56,7 @@ interface MockState {
   weddingId: string;
   revision: number;
   scenario: MockScenario;
+  offlinePendingReconcile: boolean;
   lastSyncAt: string;
   coordinatorContact: string;
   groups: Record<string, MockGroupRecord>;
@@ -69,6 +70,7 @@ function buildInitialG1State(): MockState {
     weddingId: "101",
     revision: 1,
     scenario: "normal",
+    offlinePendingReconcile: false,
     lastSyncAt: "2026-12-19T04:45:00+05:30",
     coordinatorContact: "+91-98000-00101",
     groups: {
@@ -275,6 +277,13 @@ export class MockPeopleApi implements PeopleTransport {
       return;
     }
 
+    if (scenario === "offline_then_reconcile") {
+      this.resetMockState();
+      this.state.scenario = scenario;
+      this.state.offlinePendingReconcile = true;
+      return;
+    }
+
     if (scenario === "driver_arrived") {
       this.resetMockState();
       this.state.scenario = scenario;
@@ -305,6 +314,29 @@ export class MockPeopleApi implements PeopleTransport {
     }
 
     this.state.scenario = scenario;
+    this.state.offlinePendingReconcile = false;
+  }
+
+  reconcileAfterOffline(): void {
+    if (!this.state.offlinePendingReconcile) return;
+    this.state.offlinePendingReconcile = false;
+    this.state.scenario = "normal";
+    this.state.revision += 1;
+    const r1 = this.state.runs.R1;
+    r1.version += 1;
+    r1.origin = "NDLS · Gate 4 (Reassigned)";
+    this.state.groups.G1.meetingPoint = "Gate 4";
+    this.state.groups.G2.meetingPoint = "Gate 4";
+    this.state.inboxByGroup.G1.unshift({
+      logicalMessageId: `101:rev${this.state.revision}:G1:RECONCILED`,
+      revision: this.state.revision,
+      changeKind: "GATE_UPDATED",
+      messageKey: "guest.status.wait_indoors",
+      createdAt: new Date().toISOString(),
+      meetingPoint: "Gate 4",
+      approachInstruction: false,
+    });
+    this.state.lastSyncAt = new Date().toISOString();
   }
 
   private checkSignal(options?: RequestOptions): void {
@@ -447,6 +479,9 @@ export class MockPeopleApi implements PeopleTransport {
       coordinatorContact: this.state.coordinatorContact,
       lastSyncAt: this.state.lastSyncAt,
       messageKey,
+      outdoorApproachTimestamp: driverArrivedHere ? "2026-12-19T05:06:00+05:30" : null,
+      actualOutdoorWaitMin: driverArrivedHere ? 4 : null,
+      readinessToPickupWaitMin: run ? 10 : null,
       inbox: [...(this.state.inboxByGroup[groupId] ?? [])],
       isMock: true,
     };
@@ -504,6 +539,14 @@ export class MockPeopleApi implements PeopleTransport {
   ): Promise<DriverView | GuestView> {
     this.checkSignal(options);
     this.assertScenarioAllowsRead(session);
+    if (this.state.scenario === "offline_then_reconcile" && this.state.offlinePendingReconcile) {
+      throw new PeopleApiError({
+        statusCode: 503,
+        code: "OFFLINE",
+        message: "Connection lost; retry to reconcile latest instructions.",
+        retryable: true,
+      });
+    }
     if (session.role === "DRIVER") {
       return this.projectDriver(session.actorId);
     }
@@ -736,12 +779,14 @@ export class MockPeopleApi implements PeopleTransport {
   ): Promise<ArrivalHealthItem[]> {
     this.checkSignal(options);
     const manual = this.state.scenario === "manual_override";
-    const stale = this.state.scenario === "offline";
+    const stale = this.state.scenario === "offline" || this.state.offlinePendingReconcile;
     return [
       {
         arrivalId: "T1",
         mode: "TRAIN",
         source: "MOCK_TRAIN_API",
+        providerName: "railradar",
+        state: stale ? "DEGRADED" : "MOCK_ONLY",
         serviceNumber: "12301 · Rajdhani (Mehta)",
         status: "DELAYED",
         reliability: stale ? "STALE" : "MEDIUM",
@@ -750,6 +795,10 @@ export class MockPeopleApi implements PeopleTransport {
         earliestIso: "2026-12-19T05:35:00+05:30",
         latestIso: "2026-12-19T05:55:00+05:30",
         isHeuristic: true,
+        retryAfterSec: null,
+        quotaRemaining: 420,
+        feedConflict: false,
+        manualRecoveryRecommended: stale,
         manualOverride: manual
           ? {
               reason: "Station master confirmed platform 4",
@@ -764,6 +813,8 @@ export class MockPeopleApi implements PeopleTransport {
         arrivalId: "F1",
         mode: "FLIGHT",
         source: "MOCK_FLIGHT_API",
+        providerName: "aviationstack",
+        state: stale ? "RATE_LIMITED" : "MOCK_ONLY",
         serviceNumber: "AI-801 · DEL T3 (Kapoor)",
         status: stale ? "UNKNOWN" : "DELAYED",
         reliability: stale ? "UNKNOWN" : "HIGH",
@@ -772,9 +823,13 @@ export class MockPeopleApi implements PeopleTransport {
         earliestIso: stale ? null : "2026-12-19T05:44:00+05:30",
         latestIso: stale ? null : "2026-12-19T05:56:00+05:30",
         isHeuristic: true,
+        retryAfterSec: stale ? 60 : null,
+        quotaRemaining: stale ? 0 : 88,
+        feedConflict: false,
+        manualRecoveryRecommended: stale,
         manualOverride: null,
         healthy: !stale,
-        errorMessage: stale ? "Flight feed timed out; train feed remains active." : null,
+        errorMessage: stale ? "Flight feed rate-limited; train feed remains active." : null,
         isMock: true,
       },
     ];

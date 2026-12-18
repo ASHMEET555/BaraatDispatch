@@ -17,19 +17,25 @@ class Mode(str, Enum):
 
 
 class ArrivalStatus(str, Enum):
+    SCHEDULED = "SCHEDULED"
     ON_TIME = "ON_TIME"
+    IN_FLIGHT = "IN_FLIGHT"
     DELAYED = "DELAYED"
     ARRIVED = "ARRIVED"
     CANCELLED = "CANCELLED"
     DIVERTED = "DIVERTED"
     RESCHEDULED = "RESCHEDULED"
     SKIPPED_STOP = "SKIPPED_STOP"
+    INCIDENT = "INCIDENT"
     UNKNOWN = "UNKNOWN"
 
 
 class FaultKind(str, Enum):
     INVALID_CREDENTIALS = "INVALID_CREDENTIALS"
+    FORBIDDEN = "FORBIDDEN"
+    CONFIG_OR_PLAN_RESTRICTED = "CONFIG_OR_PLAN_RESTRICTED"
     NO_RESULT = "NO_RESULT"
+    TRAIN_NOT_RUNNING = "TRAIN_NOT_RUNNING"
     RATE_LIMIT = "RATE_LIMIT"
     NETWORK_FAILURE = "NETWORK_FAILURE"
     TIMEOUT = "TIMEOUT"
@@ -131,6 +137,7 @@ class TypedFault:
     status_code: int | None = None
     retryable: bool = False
     retry_after_seconds: int | None = None
+    rate_limit_headers: dict[str, str] = field(default_factory=dict)
     is_mock: bool = False
 
 
@@ -141,6 +148,8 @@ class FetchResult:
     fault: TypedFault | None = None
     deduplicated: bool = False
     skipped_completed: bool = False
+    rate_limit_headers: dict[str, str] = field(default_factory=dict)
+    top_level_keys: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

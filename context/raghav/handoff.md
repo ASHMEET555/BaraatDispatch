@@ -1,27 +1,15 @@
-# Handoff
+# Handoff — Raghav (`IrrelevantGuy69`)
 
-## 2026-12-18 19:12 IST — Raghav (R1, R2, R3 on `dev/raghav`)
+## 2026-12-18 20:24 IST — Work Package R4 (`dev/raghav` over `0ca0386`)
 
-### Ready to wire for Ashmeet (`A`)
-- Inspected `origin/dev/ashmeet` (`9f17cf0`, A1) read-only:
-  - `web/src/people/index.ts` exports `DriverPage`, `GuestPage`, and `ArrivalHealth` with **zero required props** (`ComponentType<{}>`), matching `Slots` in `web/src/shell.tsx`:
-    ```ts
-    import { DriverPage, GuestPage, ArrivalHealth } from "./people";
-    ```
-  - `web/src/people/mockApi.ts` uses the exact synthetic IDs from `contracts/v1/wedding-101.json` (`101`, `Sharma` `G1`, `Mehta` `G2`, `Kapoor` `G3`, `Gill` `G4`, `Cab 01`–`Cab 03`, `R1`–`R3`, `D1`–`D3`, `T1`, `T2`, `F1`, `F2`).
-  - Both `DriverPage` and `GuestPage` support EN/HI toggle, Warm Wait progression, per-group pooled boarding, `Roster Locked` state, `409` conflict recovery, and `MOCK / SIMULATED` badges.
-  - Note: Once merged with `web/package.json`, please run `npm ci && npm run build` in `web/` to verify strict `tsc --noEmit` across `src/people/`.
+### Ready for `goel-raghav` (`Raghav-Code-dt` / AWS C4–C5)
+- **Zero-dependency Python (`packages/operations/`):** `baraat-operations` remains 100% Python stdlib (`urllib.request`, `urllib.parse`, `email.utils`, etc.) with zero AWS SDK or third-party runtime dependencies.
+- **Backwards-compatible with C4 `aws/src/poller/app.py`:** `fetch_train(query, client, ...)` and `fetch_flight(query, client, ...)` keep all existing positional/keyword parameters intact, while adding optional `api_key=...` (RailRadar `Authorization: Bearer <key>`, Aviationstack `access_key=<key>` with `free_tier_mode=True`).
+- **Quota & Health helpers (`operations.polling`):** `PollingPlanner`, `RAILRADAR_POLICY`, `AVIATIONSTACK_POLICY`, `build_source_health`, and `parse_quota_remaining` support quota-aware polling and independent `SourceHealth` tracking.
+- **Redacted live probe CLI:** `python -m operations.live_probe --mode both` probes RailRadar and Aviationstack independently from env vars and redacts all secrets (`[REDACTED]`).
+- **Wire Alignment Proposal:** See `context/raghav/requests/v1-people-wire-alignment.md` for `/v1/sessions/exchange` and `/v1/me/*` reconciliation with `aws/src/api/app.py`.
 
-### Ready to wire for C-Type (`C`)
-- **Python (`packages/operations/`):** Pure Python (`baraat-operations`, zero AWS SDK dependencies) exporting `fetch_train`, `fetch_flight`, `normalize`, `transition`, `project`, `message`, `PollingTracker`, `CircuitBreaker`, `QueryDeduplicator`, and `RetryPolicy`.
-- **People HTTP Client (`web/src/people/client.ts`):** `createHttpPeopleClient(baseUrl)` implements `PeopleTransport` against:
-  - `POST /v1/sessions/exchange` (`{ invitationToken }` → `ScopedSession`)
-  - `GET /v1/me/pickup` → `DriverView | GuestView`
-  - `POST /v1/me/runs/{id}/actions` (`Idempotency-Key` header + `runVersion`, `expectedRevision`)
-  - `POST /v1/me/readiness` (`Idempotency-Key` header + `status: "READY" | "NEEDS_ASSISTANCE"`, `expectedRevision`)
-  - `GET /v1/me/inbox?cursor=...` → `InboxResponse`
-- Invitation tokens are extracted from `?token=` / `#token=` and stripped immediately via `window.history.replaceState` (`cache: "no-store"`, `referrerPolicy: "no-referrer"`).
-- **Contract delta noted from `origin/main` (`b744e8d`, C2 `aws/src/api/app.py`):**
-  - `POST /v1/sessions/exchange`: C2 reads `{ "token": "..." }` and returns `{ sessionToken, role: "driver" | "guest", actorId, weddingId, expiresAt }`, whereas `web/src/people/client.ts` currently sends `{ "invitationToken": "..." }` and expects `{ token, role: "DRIVER" | "GUEST", ... }`.
-  - `GET /v1/me/pickup` & `GET /v1/me/inbox`: C2 currently returns raw DynamoDB items (`{ role, actorId, weddingId, revision, runs }` / `{ actorId, messages }`); will align when C4 wraps `operations.project()` / `operations.message()` and `contracts/v1/` OpenAPI is published.
-
+### Ready for Ashmeet (`ASHMEET555` / `contracts/v1/` & `web/src/shell.tsx`)
+- **`contracts/v1/` cross-check:** `normalize()` on `contracts/v1/arrival-updated.json` with `FreshnessPolicy(exit_buffer_min=10)` produces `predicted_readiness = 2026-12-19T05:55:00+05:30`, matching `contracts/v1/expected-delay.json` (`readyAt`).
+- **`web/src/people/` build-verified:** Strictly type-checks (`tsc --noEmit --strict`) and builds cleanly with `web/package.json` (`DriverPage`, `GuestPage`, `ArrivalHealth` accept optional props only, matching `Slots` in `web/src/shell.tsx`).
+- **Offline & Wait-Metric UI:** Added `useOnlineStatus()`, `Retry & Reconcile` instruction-change alert, `offline_then_reconcile` mock scenario, independent RailRadar/Aviationstack `ArrivalHealth` cards, explicit readiness-to-pickup vs outdoor wait labels, and 97/97 EN/HI copy parity.
