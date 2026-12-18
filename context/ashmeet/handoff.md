@@ -16,3 +16,25 @@ Open the coordinator and select **Preview 45-minute delay**. Mehta moves from Ca
 The import preview accepts the wedding 101 board JSON shape. An invalid import prints row errors and exits nonzero. A valid import returns a proposed manifest and explicitly lists unserved groups. It leaves the input file untouched. The CLI caps reads at 1 MiB, and the allocator returns TIMEOUT when it exhausts its search budget.
 
 The fixture replay test checks that the browser's checked-in proposal matches the Python result. It also covers Cab 03 fallback and escalation when both alternatives are locked. See status.md for remaining A2 and A3 work.
+
+## A4–A6 local simulator batch
+
+From the repository root:
+
+```text
+python -m pytest -q packages/dispatch
+python packages/dispatch/simulator.py driver-first
+python packages/dispatch/simulator.py planner-first
+npm --prefix web run build
+npm --prefix web run dev
+```
+
+Open the coordinator in the local Vite server, choose a simulation and select **Run simulation**. Each replay starts from wedding 101 revision 1. Reset restores the original UI. The dev-only endpoint runs a named Python fixture without a shell, checks loopback and request origin, and caps execution time and output.
+
+- Driver first: Cab 02 locks with Kapoor on revision 2. The stale proposal is rejected, then Mehta moves to Cab 03 on revision 3.
+- Planner first: Mehta moves to Cab 02 on revision 2. The stale departure is rejected.
+- Duplicate: one revision increment. Stale telemetry: zero increments.
+- Dense fog, breakdown and excess luggage can produce pickup escalations with seat, bag and deadline details. A search timeout publishes no planner revision.
+- Oracle: seed values 0–49 vary seats required, bags and wait limits. The tests independently enumerate candidate assignments, then compare the lexicographic objective. G1 independently checks 81 complete combinations.
+
+The race store is in-memory and per replay. C-Type owns the DynamoDB write path, scopes, receipts and outbox. Raghav's latest people work remains separate. The local replay does not exercise AWS or verify cloud authorization.

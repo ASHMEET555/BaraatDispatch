@@ -1,0 +1,42 @@
+import { execFile } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
+import { defineConfig } from 'vite'
+
+const script = fileURLToPath(new URL('../packages/dispatch/simulator.py', import.meta.url))
+const allowed = new Set([
+  'delay', 'fog', 'minor', 'breakdown', 'extra-family', 'stale', 'luggage',
+  'driver-first', 'planner-first', 'duplicate',
+])
+
+export default defineConfig({
+  plugins: [{
+    name: 'local-dispatch-fixture',
+    apply: 'serve',
+    configureServer(server) {
+      let busy = false
+      server.middlewares.use('/__dispatch_fixture', (req, res) => {
+        const send = (status, body) => {
+          res.writeHead(status, {'Content-Type': 'application/json', 'Cache-Control': 'no-store'})
+          res.end(body)
+        }
+        const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)
+        const host = /^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(req.headers.host ?? '')
+        if (!local || !host || req.headers.origin || req.headers['sec-fetch-site'] === 'cross-site') {
+          return send(403, '{"error":"Local simulator only"}')
+        }
+        const scenario = req.url?.slice(1)
+        if (req.method !== 'GET' || !allowed.has(scenario)) {
+          return send(400, '{"error":"Unknown fixture request"}')
+        }
+        if (busy) return send(429, '{"error":"Simulator is busy"}')
+        busy = true
+        // Accept only named fixtures and launch Python without a shell.
+        execFile('python', [script, scenario], {timeout: 5000, maxBuffer: 64 * 1024}, (error, stdout) => {
+          busy = false
+          if (error) return send(503, '{"error":"Fixture replay failed"}')
+          send(200, stdout)
+        })
+      })
+    },
+  }],
+})
