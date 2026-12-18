@@ -46,3 +46,9 @@ The merged allocator failed to import because the budget guard was outside the f
 All 75 existing dispatch tests passed. The two new budget-edge tests brought the total to 77. The production build passed. Headless Edge verified the delay, both race orders, reset and reduced motion. With the reduced-motion rule removed in the test page, only the two changed rows animated.
 
 The README documents the local rehearsal and planner objective. goel-raghav owns replacing the AWS proposal stub and verifying both race orders in staging. Ashmeet owns shell registration after v1 wire alignment.
+
+## A8 dataset and evidence
+
+The shared G1 fixture is preserved. The second fixture, contracts/v1/wedding-overnight.json, covers 15 families across eight departures. Run python packages/dispatch/acceptance.py --help for the five cases, or run it without arguments for the measured greedy comparison. The T01–T05 and T17 checks are in docs/dispatch/a8-acceptance.md. The raw run is in evidence/a8-dispatch.json.
+
+The allocator now rejects malformed timestamp and boolean fields. With a board clock it also excludes past unlocked departures and preserves locked manifests. The local simulator passed driver-first and duplicate replay checks. No AWS or people modules were edited.

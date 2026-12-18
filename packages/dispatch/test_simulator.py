@@ -121,4 +121,11 @@ def test_seeded_initial_dispatch_matches_oracle(seed):
     owners = {gid: i for i, run in enumerate(board["runs"]) for gid in result["assignments"][run["runId"]]}
     choices = tuple(owners.get(group["groupId"]) for group in board["groups"])
     candidates = (oracle_score(board, option) for option in product([None, 0, 1, 2], repeat=4))
-    assert oracle_score(board, choices) == min(score for score in candidates if score is not None)
+    exact_score = oracle_score(board, choices)
+    assert exact_score == min(score for score in candidates if score is not None)
+    # The greedy baseline must be feasible and cannot beat the exhaustive optimum.
+    greedy = preview(board, greedy=True)
+    owners = {gid: i for i, run in enumerate(board["runs"]) for gid in greedy["assignments"][run["runId"]]}
+    greedy_choices = tuple(owners.get(group["groupId"]) for group in board["groups"])
+    greedy_score = oracle_score(board, greedy_choices)
+    assert greedy_score is not None and exact_score <= greedy_score

@@ -80,6 +80,7 @@ def test_search_budget():
     assert preview(load("wedding-101.json"), budget=1)["status"] == "TIMEOUT"
 
 
+# An empty manifest needs one search node and can finish at the exact limit.
 def test_search_can_finish_on_last_budget_unit():
     board = load("wedding-101.json")
     board["groups"] = []
@@ -88,6 +89,7 @@ def test_search_can_finish_on_last_budget_unit():
     assert preview(board, budget=1)["status"] == "READY"
 
 
+# Finding a feasible pickup does not resolve a still-unexplored better option.
 def test_search_timeout_with_unproven_incumbent():
     board = load("wedding-101.json")
     group = board["groups"][1]
