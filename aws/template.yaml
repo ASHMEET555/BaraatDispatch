@@ -357,6 +357,59 @@ Resources:
                 - ARRIVAL_UPDATED
 
   # ---------------------------------------------------------------------------
+  # C5: DynamoDB Streams Consumer (OUTBOX# -> INBOX#) + DLQ
+  # ---------------------------------------------------------------------------
+  NotificationDlq:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub baraat-dispatch-notifier-dlq-${StageName}
+      MessageRetentionPeriod: 345600
+
+  NotificationFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/baraat-dispatch-notifier-${StageName}
+      RetentionInDays: 7
+
+  NotificationFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: NotificationFunctionLogGroup
+    Properties:
+      FunctionName: !Sub baraat-dispatch-notifier-${StageName}
+      CodeUri: src/notifier/
+      Handler: app.lambda_handler
+      Description: C5 DynamoDB Streams consumer for transactional OUTBOX# delivery
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+                - dynamodb:UpdateItem
+              Resource: !GetAtt DispatchTable.Arn
+            - Effect: Allow
+              Action:
+                - sqs:SendMessage
+              Resource: !GetAtt NotificationDlq.Arn
+      Events:
+        OutboxStream:
+          Type: DynamoDB
+          Properties:
+            Stream: !GetAtt DispatchTable.StreamArn
+            StartingPosition: LATEST
+            BatchSize: 10
+            MaximumRetryAttempts: 3
+            BisectBatchOnFunctionError: true
+            FunctionResponseTypes:
+              - ReportBatchItemFailures
+            DestinationConfig:
+              OnFailure:
+                Destination: !GetAtt NotificationDlq.Arn
+            FilterCriteria:
+              Filters:
+                - Pattern: '{"eventName": ["INSERT"], "dynamodb": {"Keys": {"SK": {"S": [{"prefix": "OUTBOX#"}]}}}}'
+
+  # ---------------------------------------------------------------------------
   # Cost Control: Optional $10/month AWS Budget Alert
   # ---------------------------------------------------------------------------
   MonthlyCostBudget:

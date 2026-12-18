@@ -95,6 +95,12 @@ def seed_wedding_101(table: object, fixture_path: Path) -> None:
             }
         )
 
+    # Clean existing WED#<id> items so reset starts with zero leftover OUTBOX#/EVENT# records
+    existing = table.query(KeyConditionExpression=boto3.dynamodb.conditions.Key("PK").eq(pk)).get("Items", [])
+    if existing:
+        with table.batch_writer() as del_batch:
+            for old in existing:
+                del_batch.delete_item(Key={"PK": old["PK"], "SK": old["SK"]})
     with table.batch_writer() as batch:
         for item in items:
             batch.put_item(Item=item)
