@@ -14,6 +14,7 @@ export class PeopleApiError extends Error {
   readonly statusCode: number;
   readonly code: string;
   readonly retryable: boolean;
+  readonly retryAfterSec?: number;
   readonly currentRevision?: number;
   readonly traceId?: string;
 
@@ -23,6 +24,7 @@ export class PeopleApiError extends Error {
     this.statusCode = shape.statusCode;
     this.code = shape.code;
     this.retryable = shape.retryable;
+    this.retryAfterSec = shape.retryAfterSec;
     this.currentRevision = shape.currentRevision;
     this.traceId = shape.traceId;
   }
@@ -106,7 +108,21 @@ export function isAbortError(err: unknown): boolean {
         (err as { name: unknown }).name === "AbortError";
 }
 
+function parseRetryAfterHeader(headerValue: string | null): number | undefined {
+  if (!headerValue) return undefined;
+  const trimmed = headerValue.trim();
+  if (/^\d+$/.test(trimmed)) {
+    return Math.max(0, Number.parseInt(trimmed, 10));
+  }
+  const parsedMs = Date.parse(trimmed);
+  if (!Number.isNaN(parsedMs)) {
+    return Math.max(0, Math.ceil((parsedMs - Date.now()) / 1000));
+  }
+  return undefined;
+}
+
 async function parseErrorResponse(res: Response): Promise<PeopleApiError> {
+  const headerRetryAfter = parseRetryAfterHeader(res.headers.get("Retry-After"));
   try {
     const data = (await res.json()) as Partial<PeopleErrorShape>;
     return new PeopleApiError({
@@ -114,6 +130,7 @@ async function parseErrorResponse(res: Response): Promise<PeopleApiError> {
       code: data.code ?? `HTTP_${res.status}`,
       message: data.message ?? res.statusText ?? "Request failed",
       retryable: Boolean(data.retryable ?? (res.status >= 500 || res.status === 429)),
+      retryAfterSec: data.retryAfterSec ?? headerRetryAfter,
       currentRevision: data.currentRevision,
       traceId: data.traceId,
     });
@@ -123,6 +140,7 @@ async function parseErrorResponse(res: Response): Promise<PeopleApiError> {
       code: `HTTP_${res.status}`,
       message: res.statusText || "Request failed",
       retryable: res.status >= 500 || res.status === 429,
+      retryAfterSec: headerRetryAfter,
     });
   }
 }
@@ -215,14 +233,17 @@ export function createHttpPeopleClient(baseUrl: string): PeopleTransport {
   };
 }
 
+export type PollOutcome = boolean | { ok: boolean; retryAfterMs?: number } | void;
+
 /**
  * Poll active people screens every 2-5s while visible:
  * - Backs off when document.hidden is true
  * - Exponentially backs off on repeated failures (callback throws or returns false)
+ * - Honors server Retry-After cooldowns when returned on 429/503 responses
  * - Cancels in-flight AbortController, timers, and listeners cleanly on unmount
  */
 export function useVisibilityAwarePolling(
-  callback: (signal: AbortSignal) => Promise<boolean | void> | boolean | void,
+  callback: (signal: AbortSignal) => Promise<PollOutcome> | PollOutcome,
   enabled = true,
   activeMs = 3000,
   hiddenBackoffMs = 15000,
@@ -238,6 +259,7 @@ export function useVisibilityAwarePolling(
     let activeController: AbortController | null = null;
     let cancelled = false;
     let consecutiveErrors = 0;
+    let forcedDelayMs = 0;
 
     const clearTimer = () => {
       if (timer !== null) {
@@ -248,8 +270,11 @@ export function useVisibilityAwarePolling(
 
     const nextDelay = () => {
       const base = document.hidden ? hiddenBackoffMs : activeMs;
-      if (consecutiveErrors === 0) return base;
-      return Math.min(base * 2 ** consecutiveErrors, maxErrorBackoffMs);
+      const exp =
+        consecutiveErrors === 0
+          ? base
+          : Math.min(base * 2 ** consecutiveErrors, maxErrorBackoffMs);
+      return Math.max(exp, forcedDelayMs);
     };
 
     const runOnce = async () => {
@@ -257,16 +282,25 @@ export function useVisibilityAwarePolling(
       activeController?.abort();
       const controller = new AbortController();
       activeController = controller;
+      forcedDelayMs = 0;
       try {
         const result = await savedCallback.current(controller.signal);
         if (result === false) {
           consecutiveErrors += 1;
+        } else if (typeof result === "object" && result !== null && !result.ok) {
+          consecutiveErrors += 1;
+          if (typeof result.retryAfterMs === "number" && result.retryAfterMs > 0) {
+            forcedDelayMs = Math.min(result.retryAfterMs, 120000);
+          }
         } else {
           consecutiveErrors = 0;
         }
       } catch (err) {
         if (!isAbortError(err)) {
           consecutiveErrors += 1;
+          if (err instanceof PeopleApiError && err.retryAfterSec && err.retryAfterSec > 0) {
+            forcedDelayMs = Math.min(err.retryAfterSec * 1000, 120000);
+          }
         }
       } finally {
         if (activeController === controller) {

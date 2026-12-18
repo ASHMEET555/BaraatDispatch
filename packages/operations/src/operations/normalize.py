@@ -32,6 +32,8 @@ def compute_uncertainty_window(
     observation: ArrivalObservation,
     policy: FreshnessPolicy,
     now: datetime,
+    *,
+    weather_uncertainty_min: float = 0.0,
 ) -> UncertaintyWindow:
     # Missing timestamps remain unknown (never substitute 0 delay or current time)
     eta = observation.actual_at or observation.estimated_at
@@ -47,8 +49,12 @@ def compute_uncertainty_window(
         )
 
     age_min = max(0.0, (now - observation.observed_at).total_seconds() / 60.0)
+    extra_weather = max(0.0, float(weather_uncertainty_min))
     u_min = round(
-        policy.u_base_min + policy.alpha_age * age_min + policy.beta_fog * policy.fog_severity,
+        policy.u_base_min
+        + policy.alpha_age * age_min
+        + policy.beta_fog * policy.fog_severity
+        + extra_weather,
         2,
     )
 
@@ -115,6 +121,7 @@ def normalize(
     previous_marginal_count: int = 0,
     confirmed_violation: bool = False,
     vehicle_failure: bool = False,
+    weather_uncertainty_min: float = 0.0,
 ) -> NormalizationResult:
     """Normalize an arrival observation with freshness, hysteresis, and override protection."""
     clk = clock or SystemClock()
@@ -198,7 +205,9 @@ def normalize(
                 observation.status in EXCEPTION_STATUSES or previous.status in EXCEPTION_STATUSES
             )
             if eta_conflict or status_conflict:
-                window = compute_uncertainty_window(previous, policy, now)
+                window = compute_uncertainty_window(
+                    previous, policy, now, weather_uncertainty_min=weather_uncertainty_min
+                )
                 readiness = _compute_readiness(
                     previous, window, policy, confirmed_readiness=confirmed_readiness
                 )
@@ -228,7 +237,9 @@ def normalize(
                     readiness=readiness,
                 )
 
-    window = compute_uncertainty_window(observation, policy, now)
+    window = compute_uncertainty_window(
+        observation, policy, now, weather_uncertainty_min=weather_uncertainty_min
+    )
     readiness = _compute_readiness(
         observation, window, policy, confirmed_readiness=confirmed_readiness
     )
