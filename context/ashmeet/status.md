@@ -1,12 +1,11 @@
 # Ashmeet status
 
 - Owner: Ashmeet
-- Tasks: A2 and bounded A3
+- Tasks: A4 simulator and scope expansion, A5 local history and races, A6 bounded oracle checks
 - Status: REVIEW
-- Branch / base / contract: a/A2-allocation / bce369c / v1
-- A1: Merged into main.
-- A2: Local import preview validates group, cab and run rows. Initial allocation enforces seats, bags, readiness, wait limits, accessibility and compatible routes for explicit departures.
-- A3 slice: G1 delay proposal keeps unaffected assignments and locked manifests. The coordinator shows the original and repaired timeline.
-- Evidence: 10 dispatch tests passed, CLI reproduced G1, TypeScript and Vite production build passed, and Edge verified original, repair, two changed rows, explanation and reset.
-- Dependencies and limits: Local bounded exact search conservatively reserves each cab and driver for one staffed run. Travel matrix, slot generation and CP-SAT remain pending. The UI uses a checked-in synthetic proposal. The local preview exposes no write endpoint, provider credentials or live records. Cloud authorization and versioned commits remain C-Type work.
-- Next action: Review this slice, then complete the remaining A2 scheduling inputs and A3 integration.
+- Branch / base / contract: a/A4-simulator / fa77afa / v1
+- Merged prerequisite: PR #3 on main; existing A2/A3 travel and cloud integration gaps still apply.
+- Completed: Ten synthetic replays, frozen-manifest repair with scope expansion, escalation details and local decision history. Both write orders use revision-checked whole-snapshot commits. Duplicate delivery uses an event receipt.
+- Evidence: 75 dispatch tests passed, including 50 seeded oracle comparisons and one two-thread contention check. G1 had 2 feasible complete assignments out of 81. TypeScript/Vite build and headless Edge simulation passed. Local endpoint rejected unknown and cross-origin requests.
+- Boundary: Local development only. A bounded exact search still backs the simulator. Cloud wiring, persisted history/outbox evidence, the greedy benchmark and broader operational testing remain pending.
+- Next: Review this batch and coordinate the C4/C5 integration. Commands and expected outcomes are in handoff.md.

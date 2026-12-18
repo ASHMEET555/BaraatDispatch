@@ -70,7 +70,7 @@ def validate_board(board):
     return indexes(board)
 
 
-def preview(board, *, repair=False, budget=50_000):
+def preview(board, *, repair=False, budget=50_000, fixed=None):
     """Compute a proposal from explicit departures without mutating the input."""
     if not isinstance(board, dict):
         return {"status": "INVALID", "errors": ["Expected a JSON object"]}
@@ -79,6 +79,7 @@ def preview(board, *, repair=False, budget=50_000):
         return {"status": "INVALID", "errors": errors}
     groups, cabs, runs = (tables[key] for key in ("groups", "cabs", "runs"))
     old = {gid: rid for rid, run in runs.items() for gid in run["groupIds"]}
+    fixed = fixed or {}
     locked = {rid for rid, run in runs.items() if run.get("locked") is True or run.get("state") in {
         "EN_ROUTE", "ARRIVED", "PICKED_UP", "COMPLETED"
     }}
@@ -90,6 +91,7 @@ def preview(board, *, repair=False, budget=50_000):
             wait = (instant(run["departure"]) - instant(group["readyAt"])).total_seconds() / 60
             checks = (
                 ("DRIVER_LOCKED", rid in locked),
+                ("CAB_UNAVAILABLE", cab.get("available") is False),
                 ("WAIT_LIMIT", not 0 <= wait <= group["maxWaitMin"]),
                 ("SEAT_CAPACITY", group["people"] > cab["seats"]),
                 ("BAG_CAPACITY", group["bags"] > cab["bags"]),
@@ -100,7 +102,7 @@ def preview(board, *, repair=False, budget=50_000):
             rejection = next((code for code, failed in checks if failed), None)
             if rejection:
                 reasons[gid][rid] = rejection
-            else:
+            elif gid not in fixed or fixed[gid] == rid:
                 options[gid][rid] = wait
 
     free = sorted(gid for gid in groups if old.get(gid) not in locked)
@@ -147,12 +149,15 @@ def preview(board, *, repair=False, budget=50_000):
                      int(len(manifest[rid]) == 1))
             place(i + 1, tuple(a + b for a, b in zip(score, delta)), unserved)
             manifest[rid].pop()
-        delta = (int(priority), 1, int(repair and gid in old), 0, 0, 0)
-        place(i + 1, tuple(a + b for a, b in zip(score, delta)), [*unserved, gid])
+        if gid not in fixed:
+            delta = (int(priority), 1, int(repair and gid in old), 0, 0, 0)
+            place(i + 1, tuple(a + b for a, b in zip(score, delta)), [*unserved, gid])
 
     place(0, (0, 0, 0, 0, 0, 0), [])
-    if remaining <= 0 or result is None:
+if remaining <= 0 and result is None:
         return {"status": "TIMEOUT", "errors": ["Local search budget exhausted"]}
+    if result is None:
+        return {"status": "INFEASIBLE", "errors": ["Frozen assignments cannot be retained"]}
     assignments, unserved = result
     current = {gid: rid for rid, ids in assignments.items() for gid in ids}
     return {
@@ -185,7 +190,7 @@ def delay_preview(board, event):
         return {"status": "INVALID", "errors": ["Event arrivalId does not belong to the board"]}
     try:
         ready = instant(payload["estimatedAt"]) + timedelta(minutes=10)
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError, OverflowError):
         return {"status": "INVALID", "errors": ["Event payload estimatedAt must be an instant with a UTC offset"]}
     groups = [dict(group, readyAt=ready.isoformat()) if group.get("arrivalId") == arrival_id
               else group for group in board["groups"]]

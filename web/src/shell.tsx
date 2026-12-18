@@ -1,8 +1,13 @@
+/// <reference types="vite/client" />
+
 import { useState, type ComponentType } from 'react'
-import repair from './repair-preview.json'
+import { replayScenario, scenarios, type Replay, type Scenario } from './simulator'
 import fixture from '../../contracts/v1/wedding-101.json'
 
-export type Board = typeof fixture
+export type Board = Omit<typeof fixture, 'runs' | 'cabs'> & {
+  runs: (typeof fixture.runs[number] & {state?: string})[]
+  cabs: (typeof fixture.cabs[number] & {available?: boolean})[]
+}
 export interface Transport { loadBoard(weddingId: string): Promise<Board> }
 export interface Slots {
   DriverPage: ComponentType
@@ -23,39 +28,76 @@ export const demoSlots: Slots = {
   ArrivalHealth: () => <small>Simulated arrivals</small>
 }
 
-export function Shell({board, slots}: {board: Board, slots: Slots}) {
-  const [preview, setPreview] = useState(false)
+export function Shell({board, slots}: {board: Board; slots: Slots}) {
+  const [scenario, setScenario] = useState<Scenario>('delay')
+  const [result, setResult] = useState<Replay>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
   if (location.pathname === '/driver') return <slots.DriverPage />
   if (location.pathname === '/guest') return <slots.GuestPage />
+  const canReplay = import.meta.env.DEV && board.weddingId === fixture.weddingId && board.revision === fixture.revision
+  const current = result?.board ?? board
   const start = Date.parse(board.clock)
-  const time = new Intl.DateTimeFormat('en-GB', {timeZone: board.timezone, hour:'2-digit', minute:'2-digit'})
-  const assignments: Record<string, string[]> = repair.assignments
-  const canPreview = board.weddingId === '101' && board.revision === repair.baseRevision
-  const showRepair = canPreview && preview
+  const time = new Intl.DateTimeFormat('en-GB', {timeZone: board.timezone, hour: '2-digit', minute: '2-digit'})
+  const cabName = (id: string | null) => current.runs.find(run => run.runId === id)?.cabId ?? 'Unassigned'
+  const groupName = (id: string) => current.groups.find(group => group.groupId === id)?.name ?? id
+
+  async function runReplay() {
+    setBusy(true)
+    setError('')
+    setResult(undefined)
+    try {
+      setResult(await replayScenario(scenario))
+    } catch {
+      setError('Simulator unavailable. Check that the local Vite server and Python are running.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return <>
     <header className="masthead"><strong>BaraatDispatch</strong><slots.ArrivalHealth /></header>
     <div className="heading">
       <div><p>Coordinator · Wedding {board.weddingId}</p><h1>Pickup timeline</h1>
-        <p>{board.origin} → {board.destination} · {time.format(start)} IST · Revision {board.revision}</p>
+        <p>{board.origin} → {board.destination} · {time.format(start)} IST · Revision {current.revision}</p>
       </div>
-      {canPreview && <button type="button" aria-pressed={showRepair} onClick={() => setPreview(!showRepair)}>
-        {showRepair ? 'Show original schedule' : 'Preview 45-minute delay'}
-      </button>}
     </div>
+    {canReplay && <div className="sim-controls">
+      <label>Simulation <select disabled={busy} value={scenario} onChange={event => setScenario(event.target.value as Scenario)}>
+        {Object.entries(scenarios).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+      </select></label>
+      <button type="button" disabled={busy} onClick={runReplay}>{busy ? 'Running…' : 'Run simulation'}</button>
+      <button type="button" className="secondary" disabled={busy || (!result && !error)}
+        onClick={() => { setResult(undefined); setError('') }}>Reset</button>
+    </div>}
     <div className="schedule">
-      {board.runs.map(run => {
+      {current.runs.map(run => {
         const minutes = (Date.parse(run.departure) - start) / 60000
-        const ids = showRepair ? assignments[run.runId] ?? run.groupIds : run.groupIds
-        const changed = showRepair && ids.join(',') !== run.groupIds.join(',')
-        const names = ids.map(id => board.groups.find(group => group.groupId === id)?.name)
+        const oldRun = board.runs.find(item => item.runId === run.runId)
+        const changed = !!result && run.groupIds.join(',') !== oldRun?.groupIds.join(',')
+        const unavailable = current.cabs.some(cab => cab.cabId === run.cabId && cab.available === false)
         return <section key={run.runId}><h2>{run.cabId}</h2>
           <div className="track"><div className={changed ? 'pickup changed' : 'pickup'} style={{marginLeft: minutes / 180 * 100 + '%'}}>
-            <strong>{time.format(Date.parse(run.departure))}</strong> · {names.join(', ')}
+            <strong>{time.format(Date.parse(run.departure))}</strong> · {unavailable ? 'Unavailable' : run.groupIds.map(groupName).join(', ') || 'Available'}
+            {run.state === 'EN_ROUTE' && ' · Locked'}
           </div></div></section>
       })}
     </div>
     <div aria-live="polite">
-      {showRepair && <p className="decision"><strong>Mehta moves from Cab 01 to Cab 02.</strong> The delayed group is ready at 05:55, after Cab 01 departs. The other three groups keep their pickups. Fixture preview only.</p>}
+      {error && <p>{error}</p>}
+      {result && <section className="decision">
+        <h2>Simulation history</h2>
+        <p>{result.changes.length} assignment changes · {result.escalations.length} groups need a pickup · {result.durationMs} ms local replay</p>
+        <ol>{result.history.map(({actor, outcome}, index) => <li key={index}>{actor} · {outcome.toLowerCase().replaceAll('_', ' ')}</li>)}</ol>
+        {result.changes.map(change => <p key={change.groupId}>
+          {groupName(change.groupId)} · {cabName(change.previous)} → {cabName(change.current)}
+          {change.reason && <> · {change.reason.toLowerCase().replaceAll('_', ' ')}</>}
+        </p>)}
+        {result.escalations.map(item => <p key={item.groupId}>
+          <strong>{item.name}</strong> needs {item.seats} seats and {item.bags} bag spaces by {time.format(Date.parse(item.deadline))} IST.
+          {Object.entries(item.rejections).map(([run, reason]) => <span key={run}> {cabName(run)}: {reason.toLowerCase().replaceAll('_', ' ')}.</span>)}
+        </p>)}
+      </section>}
     </div>
   </>
 }
