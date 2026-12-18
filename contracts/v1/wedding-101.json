@@ -1,0 +1,98 @@
+{
+  "schemaVersion": 1,
+  "weddingId": "101",
+  "revision": 1,
+  "timezone": "Asia/Kolkata",
+  "clock": "2026-12-19T04:45:00+05:30",
+  "origin": "NDLS",
+  "destination": "Hotel",
+  "groups": [
+    {
+      "groupId": "G1",
+      "name": "Sharma",
+      "arrivalId": "T2",
+      "people": 2,
+      "bags": 1,
+      "priority": true,
+      "maxWaitMin": 20,
+      "readyAt": "2026-12-19T05:05:00+05:30"
+    },
+    {
+      "groupId": "G2",
+      "name": "Mehta",
+      "arrivalId": "T1",
+      "people": 2,
+      "bags": 2,
+      "priority": false,
+      "maxWaitMin": 30,
+      "readyAt": "2026-12-19T05:10:00+05:30"
+    },
+    {
+      "groupId": "G3",
+      "name": "Kapoor",
+      "arrivalId": "F1",
+      "people": 4,
+      "bags": 3,
+      "priority": false,
+      "maxWaitMin": 30,
+      "readyAt": "2026-12-19T06:00:00+05:30"
+    },
+    {
+      "groupId": "G4",
+      "name": "Gill",
+      "arrivalId": "F2",
+      "people": 2,
+      "bags": 2,
+      "priority": false,
+      "maxWaitMin": 30,
+      "readyAt": "2026-12-19T06:10:00+05:30"
+    }
+  ],
+  "cabs": [
+    {
+      "cabId": "Cab 01",
+      "seats": 4,
+      "bags": 4
+    },
+    {
+      "cabId": "Cab 02",
+      "seats": 7,
+      "bags": 5
+    },
+    {
+      "cabId": "Cab 03",
+      "seats": 4,
+      "bags": 4
+    }
+  ],
+  "runs": [
+    {
+      "runId": "R1",
+      "cabId": "Cab 01",
+      "driverId": "D1",
+      "departure": "2026-12-19T05:15:00+05:30",
+      "groupIds": [
+        "G1",
+        "G2"
+      ]
+    },
+    {
+      "runId": "R2",
+      "cabId": "Cab 02",
+      "driverId": "D2",
+      "departure": "2026-12-19T06:05:00+05:30",
+      "groupIds": [
+        "G3"
+      ]
+    },
+    {
+      "runId": "R3",
+      "cabId": "Cab 03",
+      "driverId": "D3",
+      "departure": "2026-12-19T06:15:00+05:30",
+      "groupIds": [
+        "G4"
+      ]
+    }
+  ]
+}
