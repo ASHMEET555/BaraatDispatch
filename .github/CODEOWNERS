@@ -1,0 +1,12 @@
+# Put narrower ownership rules after the default.
+/*                       @ASHMEET555
+/packages/operations/   @Raghav-Code-dt
+/web/src/people/         @Raghav-Code-dt
+/tests/browser/          @Raghav-Code-dt
+/docs/product/           @Raghav-Code-dt
+/context/raghav/         @Raghav-Code-dt
+/aws/                    @IrrelevantGuy69
+/.github/workflows/      @IrrelevantGuy69
+/web/src/cloud/          @IrrelevantGuy69
+/docs/cloud/             @IrrelevantGuy69
+/context/c-type/         @IrrelevantGuy69
