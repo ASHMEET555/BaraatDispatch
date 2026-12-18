@@ -24,6 +24,7 @@ EXCEPTION_STATUSES = {
     ArrivalStatus.DIVERTED,
     ArrivalStatus.SKIPPED_STOP,
     ArrivalStatus.RESCHEDULED,
+    ArrivalStatus.INCIDENT,
 }
 
 

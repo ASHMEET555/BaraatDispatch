@@ -1,5 +1,15 @@
 """BaraatDispatch operations package."""
 
+from .http_client import (
+    HttpClient,
+    HttpNetworkError,
+    HttpResponse,
+    HttpTimeoutError,
+    UrllibHttpClient,
+    extract_rate_limit_headers,
+    parse_retry_after,
+    redact_secrets,
+)
 from .models import (
     ActorContext,
     ArrivalObservation,
@@ -33,23 +43,33 @@ from .models import (
     WeddingSnapshot,
 )
 from .normalize import compute_uncertainty_window, normalize
+from .polling import (
+    AVIATIONSTACK_POLICY,
+    RAILRADAR_POLICY,
+    PollDecision,
+    PollingPlanner,
+    PollingPolicy,
+    ProviderConfig,
+    SourceHealth,
+    SourceHealthState,
+    build_source_health,
+    parse_quota_remaining,
+)
 from .projections import message, project
 from .providers import (
     CircuitBreaker,
-    HttpClient,
-    HttpNetworkError,
-    HttpResponse,
-    HttpTimeoutError,
     MockHttpClient,
     PollingTracker,
     QueryDeduplicator,
     RetryPolicy,
     fetch_flight,
     fetch_train,
+    inspect_json_schema,
 )
 from .transitions import transition
 
 __all__ = [
+    "AVIATIONSTACK_POLICY",
     "ActorContext",
     "ArrivalObservation",
     "ArrivalQuery",
@@ -75,25 +95,39 @@ __all__ = [
     "Mode",
     "NormalizationResult",
     "NormalizedEvent",
+    "PollDecision",
+    "PollingPlanner",
+    "PollingPolicy",
     "PollingTracker",
+    "ProviderConfig",
     "QueryDeduplicator",
+    "RAILRADAR_POLICY",
     "ReadinessEstimate",
     "ReadinessState",
     "RecipientMessage",
     "RetryPolicy",
     "Run",
     "RunState",
+    "SourceHealth",
+    "SourceHealthState",
     "SystemClock",
     "TransitionPatch",
     "TransitionRejection",
     "TypedFault",
     "UncertaintyWindow",
+    "UrllibHttpClient",
     "WeddingSnapshot",
+    "build_source_health",
     "compute_uncertainty_window",
+    "extract_rate_limit_headers",
     "fetch_flight",
     "fetch_train",
+    "inspect_json_schema",
     "message",
     "normalize",
+    "parse_quota_remaining",
+    "parse_retry_after",
     "project",
+    "redact_secrets",
     "transition",
 ]

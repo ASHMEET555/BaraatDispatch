@@ -1,39 +1,61 @@
-# Provider Integration Specifications (R1)
+# Provider Integration Specifications (R1–R4)
 
-> **Status:** Redacted template — live provider names, base URLs, and credentials are not yet injected. Never commit API keys, tokens, or unredacted payloads here.
-
-## 1. Train Arrival Provider
-
-| Field | Value |
-| --- | --- |
-| **Provider Name** | `[REDACTED_TRAIN_PROVIDER]` |
-| **Base URL** | Injected via `TRAIN_API_BASE_URL` (no browser keys) |
-| **Authentication Scheme** | Header / Query token via `TRAIN_API_KEY` (injected by C-Type in Lambda) |
-| **Required Identifiers** | `trainNumber`, `originServiceDate` (`YYYY-MM-DD`), `destination` station code, optional `stopSequence` |
-| **Timezone** | `Asia/Kolkata` (`+05:30`) on wire / UTC internal storage |
-| **Status Vocabulary** | `ON_TIME`, `DELAYED`, `ARRIVED`, `CANCELLED`, `RESCHEDULED`, `SKIPPED_STOP`, `UNKNOWN` |
-| **Timestamp Quality** | Track `observedAt` separately from `receivedAt`; stale feeds (`>= 30 min`) widen uncertainty and cannot confirm arrival |
-| **Quotas & Caching** | Deduplicate shared service queries (`QueryDeduplicator`), bounded retries with `Retry-After` + jitter, independent `CircuitBreaker` |
-| **Test Service** | Wedding 101 / G1 Train `12301` (`NDLS`, `2026-12-19T05:00:00+05:30`) via `MOCK_TRAIN_API` |
-
-### Redacted Samples
-See `packages/operations/fixtures/wedding_101_g1.json` (`redactedTrainSample`).
+> **Status:** Live adapters implemented and independently probed in `packages/operations/` (`UrllibHttpClient`, `fetch_train`, `fetch_flight`, `PollingPlanner`, `live_probe.py`). Never commit real API keys, tokens, or unredacted payloads.
+> - **RailRadar (`12919`):** Live probe succeeded (`LIVE_SUCCESS`, remaining quota `498/500` monthly, `29/30` per-minute); future-`actualAt` & status-vs-delay parser fixes applied and regression-tested locally.
+> - **Aviationstack (`6E246` → `DEL`):** Live probe succeeded (`LIVE_SUCCESS`, discovery mode `--any-flight --inspect-keys`, `isMock: false`); earlier `AI801` probe returned clean `NO_RESULT`. See timezone caveat below (`+00:00` suffix vs `arrival.timezone`) before treating as UTC in R5/C4.
 
 ---
 
-## 2. Flight Arrival Provider
+## 1. Train Arrival Provider — RailRadar
 
 | Field | Value |
 | --- | --- |
-| **Provider Name** | `[REDACTED_FLIGHT_PROVIDER]` |
-| **Base URL** | Injected via `FLIGHT_API_BASE_URL` (no browser keys) |
-| **Authentication Scheme** | Header / Query token via `FLIGHT_API_KEY` (injected by C-Type in Lambda) |
-| **Required Identifiers** | `operatingService` (canonicalized from codeshares), `serviceDate` (`YYYY-MM-DD`), `destination` airport code |
-| **Timezone** | RFC 3339 with offset on wire; display in `Asia/Kolkata` |
-| **Status Vocabulary** | `ON_TIME`, `DELAYED`, `ARRIVED`, `CANCELLED`, `DIVERTED`, `RESCHEDULED`, `UNKNOWN` |
-| **Timestamp Quality** | Landing (`ARRIVED`) does **not** establish `baggageClaimReady` or guest readiness; `terminalChanged` and `divertedTo` emit `ARRIVAL_EXCEPTION` |
-| **Quotas & Caching** | Independent `CircuitBreaker` and `QueryDeduplicator` from train adapter; stop polling completed services |
-| **Test Service** | Wedding 101 Flight `AI-801` (codeshare alias `LH-5102`, `DEL` T3) via `MOCK_FLIGHT_API` |
+| **Provider Name** | RailRadar (`railradar`) |
+| **Default Base URL** | `https://api.railradar.in` (override via `TRAIN_API_BASE_URL`) |
+| **Endpoint** | `GET /v1/trains/{number}/live` |
+| **Authentication Scheme** | `Authorization: Bearer <TRAIN_API_KEY>` header (never pass `apiKey` in URL query string) |
+| **Query Parameters** | `date=YYYY-MM-DD` (origin departure date), `haltsOnly=true`, `authoritative=false`, optional `stopSequence` |
+| **Required Identifiers** | Train number, origin service date (`YYYY-MM-DD`), destination station code, optional `stop_sequence` for repeated station names |
+| **Timezone** | RFC 3339 with `+05:30` (`Asia/Kolkata`) on wire; UTC internal storage; missing timestamps stay `None` |
+| **Status Vocabulary** | `ON_TIME`/`RIGHT_TIME`/`RUNNING` → `ON_TIME`; `DELAYED`/`LATE` → `DELAYED`; `ARRIVED` → `ARRIVED`; `CANCELLED`/`PARTIALLY_CANCELLED` → `CANCELLED`; `DIVERTED` → `DIVERTED`; `RESCHEDULED` → `RESCHEDULED`; `SKIPPED`/`SKIPPED_STOP` → `SKIPPED_STOP`; `SCHEDULED` → `SCHEDULED` |
+| **Error Mapping** | `401` → `INVALID_CREDENTIALS`; `403` (`HISTORICAL_NOT_INCLUDED` → `NO_RESULT`, else `FORBIDDEN`); `404` (`TRAIN_NOT_FOUND` → `NO_RESULT`); `422` (`TRAIN_NOT_RUNNING` → `TRAIN_NOT_RUNNING`); `429` → `RATE_LIMIT` |
+| **Rate-Limit Headers** | `Retry-After` (int seconds or HTTP-date), `X-RateLimit-Limit-Month`, `X-RateLimit-Remaining-Month`, `X-RateLimit-Limit-Min`, `X-RateLimit-Remaining-Min`, `X-Request-Id` |
+| **Polling Policy (`RAILRADAR_POLICY`)** | Conservative cadence (`180s` near arrival / `360s` normal / `1200s` far) because `429` responses still count against quota; reserves 10 monthly and 2 per-minute requests; stops completed trains via `PollingTracker` |
+| **Test Service & Redacted Sample** | Wedding 101 Train `12301` (`NDLS`) in `packages/operations/fixtures/wedding_101_g1.json`; probe default `12919` |
 
-### Redacted Samples
-See `packages/operations/fixtures/wedding_101_g1.json` (`redactedFlightSample`).
+---
+
+## 2. Flight Arrival Provider — Aviationstack
+
+| Field | Value |
+| --- | --- |
+| **Provider Name** | Aviationstack (`aviationstack`) |
+| **Default Base URL** | `https://api.aviationstack.com/v1` (HTTPS is now supported on all Aviationstack plans, including free; overridable via `FLIGHT_API_BASE_URL`) |
+| **Endpoint** | `GET /flights` |
+| **Authentication Scheme** | Query param `access_key=<FLIGHT_API_KEY>` (strictly redacted from all errors, logs, URLs, and provenance) |
+| **Query Parameters** | `flight_iata` (or `flight_number`), `arr_iata`, optional `flight_date` (omitted when `free_tier_mode=True` to avoid plan restrictions; filtered locally by `flight_date` + `arrival.iata`) |
+| **Required Identifiers** | Operating service IATA (`AI801`), service date (`YYYY-MM-DD`), destination airport IATA (`DEL`); `flight.codeshared` deduplicated to operating flight |
+| **Timezone** | ISO-8601 timestamps from `arrival.scheduled`, `arrival.estimated`, `arrival.actual`; missing values stay `None` (never substitute `0` delay or current time). **Caveat:** Observed live probe returned `scheduledAt: 2026-12-19T05:30:00+00:00` alongside `arrival.timezone` — verify whether `+00:00` represents local airport wall-clock time or true UTC against actual IST arrival time before treating as UTC in R5/C4 |
+| **Status Vocabulary** | `scheduled` → `SCHEDULED`; `active` → `IN_FLIGHT`; `landed` → `ARRIVED` (`landedOnly=True`, `baggage_ready=False`); `cancelled` → `CANCELLED`; `diverted` → `DIVERTED`; `incident` → `INCIDENT` (immediate `ARRIVAL_EXCEPTION`) |
+| **Error Mapping** | `invalid_access_key` → `INVALID_CREDENTIALS`; `rate_limit_reached`/`usage_limit_reached`/`daily_usage_limit_reached` → `RATE_LIMIT`; `https_access_restricted`/`function_access_restricted` → `CONFIG_OR_PLAN_RESTRICTED`; empty `data: []` → `NO_RESULT` (verified on `AI801` `2026-12-18`) |
+| **Free-Tier Caveats & Polling (`AVIATIONSTACK_POLICY`)** | 100 req/month free-tier budget (`quota_reserve=5`); Aviationstack does **not** emit rate-limit quota headers (`rateLimitHeaders: {}`); `300s` near arrival / `900s` normal / `1800s` far; independent `CircuitBreaker` & `QueryDeduplicator` (including codeshare aliases) |
+| **Test Service & Redacted Live Sample** | Wedding 101 Flight `AI-801` (codeshare `LH-5102`, `DEL` T3) in `packages/operations/fixtures/wedding_101_g1.json`. Redacted discovery live probe (`--any-flight --inspect-keys`, `6E246` → `DEL`): `serviceDate: 2026-12-19`, `status: SCHEDULED`, `scheduledAt: 2026-12-19T05:30:00+00:00`, `estimatedAt: null`, `actualAt: null`, `baggageReady: false` (even with `data[].arrival.baggage` populated as `str`), `codeshareAliases: []`, `isMock: false`, `arrival.delay: null`, `departure.delay: int`, `data[].live: null`. |
+
+---
+
+## 3. Independent Redacted Live Probe CLI
+
+Run from the repository root (`packages/operations/.venv` active or explicit Python path):
+
+```powershell
+# Dry-run without keys (prints SKIPPED_MISSING_ENV cleanly):
+packages\operations\.venv\Scripts\python.exe -m operations.live_probe --mode both
+
+# Probe train or flight independently with environment variables set (add --inspect-keys for redacted key paths/types only):
+packages\operations\.venv\Scripts\python.exe -m operations.live_probe --mode train --inspect-keys
+packages\operations\.venv\Scripts\python.exe -m operations.live_probe --mode flight --any-flight --inspect-keys
+```
+
+Environment variables read (never printed or committed):
+- Train: `TRAIN_API_KEY`, optional `TRAIN_API_BASE_URL`, `TRAIN_PROBE_NUMBER` (default `12919`), `TRAIN_PROBE_DATE`, `TRAIN_PROBE_DEST`
+- Flight: `FLIGHT_API_KEY`, optional `FLIGHT_API_BASE_URL`, `FLIGHT_PROBE_IATA` (unset or `--any-flight` uses discovery `limit=1`), `FLIGHT_PROBE_DEST` (default `DEL`)

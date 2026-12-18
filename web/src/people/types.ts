@@ -39,10 +39,20 @@ export type MockScenario =
   | "normal"
   | "driver_arrived"
   | "offline"
+  | "offline_then_reconcile"
   | "stale_409"
   | "expired_401"
   | "forbidden_403"
   | "manual_override";
+
+export type SourceHealthState =
+  | "HEALTHY"
+  | "DEGRADED"
+  | "RATE_LIMITED"
+  | "AUTH_ERROR"
+  | "CIRCUIT_OPEN"
+  | "OFFLINE"
+  | "MOCK_ONLY";
 
 export interface ScopedSession {
   token: string;
@@ -142,6 +152,9 @@ export interface GuestView {
   coordinatorContact: string;
   lastSyncAt: string | null;
   messageKey: string;
+  outdoorApproachTimestamp?: string | null;
+  actualOutdoorWaitMin?: number | null;
+  readinessToPickupWaitMin?: number | null;
   inbox: InboxEntry[];
   isMock: boolean;
 }
@@ -156,6 +169,8 @@ export interface ArrivalHealthItem {
   arrivalId: string;
   mode: "TRAIN" | "FLIGHT";
   source: string;
+  providerName: string;
+  state: SourceHealthState;
   serviceNumber: string;
   status: string;
   reliability: "HIGH" | "MEDIUM" | "LOW" | "STALE" | "UNKNOWN";
@@ -164,6 +179,10 @@ export interface ArrivalHealthItem {
   earliestIso: string | null;
   latestIso: string | null;
   isHeuristic: boolean;
+  retryAfterSec?: number | null;
+  quotaRemaining?: number | null;
+  feedConflict?: boolean;
+  manualRecoveryRecommended?: boolean;
   manualOverride?: ManualOverrideInfo | null;
   healthy: boolean;
   errorMessage?: string | null;
