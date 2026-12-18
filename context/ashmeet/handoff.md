@@ -58,3 +58,9 @@ The allocator now rejects malformed timestamp and boolean fields. With a board c
 Open docs/dispatch/a9-write-up.md for the write-up, credits, and evidence review matrix. In the local coordinator, run the driver-first fixture and expand Review decision evidence. Verify that the stale planner attempt has no resulting revision and Cab 03 appears only on the committed retry. Use the duplicate and timeout cases to verify non-write evidence.
 
 Raghav has merged the R6 audit (PR #16). His harness passes local T16; staging T16 remains a shared check. goel-raghav has C1–C5 merged, with C6/C7 work visible in PR #11. The deployed evidence depends on goel-raghav connecting the real proposal and on agreeing the v1 browser wiring with Raghav. This batch changes only the fixture evidence, coordinator display, and Ashmeet-owned documentation.
+
+## Integration checkpoint
+
+A9 merged to main at 4a4621a. dev/ashmeet was fast-forwarded to the same revision. Future Ashmeet task PRs should target dev/ashmeet for review and be promoted to main separately.
+
+See [A9 verification](evidence/a9-verification.md), [decision evidence scope](decisions/a9-evidence-scope.md), and the [staging rehearsal request](requests/staging-rehearsal.md).
