@@ -9,6 +9,7 @@ import random
 import time
 from typing import Any, Callable, Mapping
 import urllib.parse
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .http_client import (
     HttpClient,
@@ -206,6 +207,52 @@ def inspect_json_schema(obj: Any, prefix: str = "", max_depth: int = 5) -> dict[
     elif prefix:
         result[prefix] = "null" if obj is None else type(obj).__name__
     return result
+
+
+_ZONE_FALLBACK_OFFSETS: dict[str, timezone] = {
+    "ASIA/KOLKATA": timezone(timedelta(hours=5, minutes=30)),
+    "ASIA/CALCUTTA": timezone(timedelta(hours=5, minutes=30)),
+    "ASIA/DUBAI": timezone(timedelta(hours=4)),
+    "ASIA/SINGAPORE": timezone(timedelta(hours=8)),
+    "ASIA/BANGKOK": timezone(timedelta(hours=7)),
+    "EUROPE/LONDON": timezone.utc,
+    "UTC": timezone.utc,
+    "AMERICA/NEW_YORK": timezone(timedelta(hours=-5)),
+    "AMERICA/CHICAGO": timezone(timedelta(hours=-6)),
+    "AMERICA/LOS_ANGELES": timezone(timedelta(hours=-8)),
+}
+
+
+def _resolve_tz(tz_name: str | None) -> Any:
+    if not tz_name or not str(tz_name).strip():
+        return None
+    name = str(tz_name).strip()
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, Exception):
+        return _ZONE_FALLBACK_OFFSETS.get(name.upper())
+
+
+def _normalize_aviationstack_dt(raw: Any, tz_name: str | None) -> tuple[datetime | None, bool]:
+    """Attach airport local offset when Aviationstack stamps local wall-clock time with +00:00."""
+    dt = _parse_dt(raw)
+    if dt is None or not tz_name:
+        return dt, False
+    is_placeholder_utc = (
+        dt.tzinfo is None
+        or dt.utcoffset() == timedelta(0)
+        or (isinstance(raw, str) and (raw.endswith("+00:00") or raw.endswith("Z")))
+    )
+    if not is_placeholder_utc:
+        return dt, False
+    target_tz = _resolve_tz(tz_name)
+    if target_tz is None:
+        return dt, False
+    # Replace tzinfo without shifting wall-clock hour/minute
+    naive = dt.replace(tzinfo=None)
+    if isinstance(target_tz, ZoneInfo):
+        return naive.replace(tzinfo=target_tz), True
+    return naive.replace(tzinfo=target_tz), True
 
 
 def _parse_dt(value: Any) -> datetime | None:
@@ -950,13 +997,25 @@ def _parse_aviationstack_payload(
         operating_service = marketed_iata
         aliases = ()
 
-    scheduled_at = _parse_dt(arrival.get("scheduled"))
-    estimated_at = _parse_dt(arrival.get("estimated"))
-    actual_at = _parse_dt(arrival.get("actual"))
+    arrival_tz = str(arrival.get("timezone") or "").strip() or None
+    scheduled_at, sched_norm = _normalize_aviationstack_dt(arrival.get("scheduled"), arrival_tz)
+    estimated_at, est_norm = _normalize_aviationstack_dt(arrival.get("estimated"), arrival_tz)
+    actual_at, act_norm = _normalize_aviationstack_dt(arrival.get("actual"), arrival_tz)
     observed_at = _parse_dt(row.get("observed_at") or arrival.get("observed_at"))
     status, landed_only = _map_aviationstack_status(row.get("flight_status"))
     is_mock = bool(data.get("isMock", row.get("isMock", False)))
     source = str(data.get("source") or ("MOCK_FLIGHT_API" if is_mock else "AVIATIONSTACK"))
+
+    provenance: dict[str, Any] = {
+        "gate": arrival.get("gate"),
+        "delay": arrival.get("delay"),
+        "landedOnly": landed_only,
+        "codeshared": bool(codeshared),
+    }
+    if arrival_tz:
+        provenance["arrivalTimezone"] = arrival_tz
+    if sched_norm or est_norm or act_norm:
+        provenance["timezoneNormalizedFrom"] = "arrival.timezone"
 
     obs = ArrivalObservation(
         arrival_id=query.arrival_id,
@@ -976,12 +1035,7 @@ def _parse_aviationstack_payload(
         codeshare_aliases=aliases,
         baggage_ready=False,  # Aviationstack landing never establishes baggage readiness
         is_mock=is_mock,
-        raw_provenance={
-            "gate": arrival.get("gate"),
-            "delay": arrival.get("delay"),
-            "landedOnly": landed_only,
-            "codeshared": bool(codeshared),
-        },
+        raw_provenance=provenance,
     )
     return FetchResult(
         ok=True,

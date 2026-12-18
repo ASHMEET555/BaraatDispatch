@@ -11,7 +11,14 @@ import {
 } from "./client";
 import { t } from "./i18n";
 import { MockPeopleApi, defaultMockPeopleClient } from "./mockApi";
-import type { GuestView, Locale, MockScenario, ReadinessState, ScopedSession } from "./types";
+import type {
+  GuestView,
+  InboxEntry,
+  Locale,
+  MockScenario,
+  ReadinessState,
+  ScopedSession,
+} from "./types";
 
 export interface GuestPageProps {
   transport?: PeopleTransport;
@@ -45,7 +52,10 @@ const cardStyle: CSSProperties = {
   border: "1px solid #D8D4CA",
   borderRadius: "14px",
   padding: "1.1rem",
+  width: "100%",
   maxWidth: "30rem",
+  boxSizing: "border-box",
+  overflowWrap: "anywhere",
   margin: "0 auto",
   boxShadow: "0 4px 16px rgba(20, 40, 63, 0.06)",
 };
@@ -61,6 +71,17 @@ function formatIst(iso: string | null): string {
   }).format(parsed);
 }
 
+function mergeInboxUnique(existing: InboxEntry[], incoming: InboxEntry[]): InboxEntry[] {
+  const byId = new Map<string, InboxEntry>();
+  for (const item of existing) {
+    byId.set(item.logicalMessageId, item);
+  }
+  for (const item of incoming) {
+    byId.set(item.logicalMessageId, item);
+  }
+  return Array.from(byId.values()).sort((a, b) => b.revision - a.revision);
+}
+
 export function GuestPage({
   transport = defaultMockPeopleClient,
   initialLocale = "en",
@@ -69,9 +90,12 @@ export function GuestPage({
   const [locale, setLocale] = useState<Locale>(initialLocale);
   const [session, setSession] = useState<ScopedSession | null>(null);
   const [view, setView] = useState<GuestView | null>(null);
+  const [inboxItems, setInboxItems] = useState<InboxEntry[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [inFlight, setInFlight] = useState(false);
   const [networkOffline, setNetworkOffline] = useState(false);
   const [reconciledAlert, setReconciledAlert] = useState(false);
+  const [readinessConflict, setReadinessConflict] = useState(false);
   const [authError, setAuthError] = useState<{ code: number; message: string } | null>(null);
   const [scenario, setScenario] = useState<MockScenario>("normal");
   const [lastClientSyncMs, setLastClientSyncMs] = useState<number | null>(null);
@@ -79,6 +103,7 @@ export function GuestPage({
   const browserOnline = useOnlineStatus();
   const wasOfflineRef = useRef(false);
   const reconcileInFlightRef = useRef(false);
+  const actionInFlightRef = useRef(false);
   const preOfflineSnapshotRef = useRef<{
     revision: number;
     readinessState: ReadinessState;
@@ -114,6 +139,17 @@ export function GuestPage({
   const bootstrap = useCallback(
     async (signal?: AbortSignal) => {
       try {
+        if (isMockTransport && typeof window !== "undefined") {
+          const url = new URL(window.location.href);
+          const requestedScenario = url.searchParams.get("scenario") as MockScenario | null;
+          if (requestedScenario) {
+            transport.setScenario(requestedScenario);
+            setScenario(requestedScenario);
+          } else {
+            setScenario(transport.getScenario());
+          }
+        }
+
         const stripped = extractAndStripInvitationToken();
         const token = initialToken ?? stripped ?? (isMockTransport ? "gst-g1" : "");
         if (!token) {
@@ -125,9 +161,14 @@ export function GuestPage({
         const nextSession = await transport.exchangeSession(token, { signal });
         if (!mountedRef.current) return;
         setSession(nextSession);
-        const pickup = (await transport.getPickup(nextSession, { signal })) as GuestView;
+        const [pickup, inboxResp] = await Promise.all([
+          transport.getPickup(nextSession, { signal }) as Promise<GuestView>,
+          transport.getInbox(nextSession, null, { signal }).catch(() => null),
+        ]);
         if (!mountedRef.current) return;
         setView(pickup);
+        setInboxItems(inboxResp ? inboxResp.items : pickup.inbox);
+        setNextCursor(inboxResp?.nextCursor ?? null);
         setLastClientSyncMs(Date.now());
         setNetworkOffline(Boolean(pickup.staleFeed));
         setAuthError(null);
@@ -163,7 +204,7 @@ export function GuestPage({
           transport.reconcileAfterOffline();
           setScenario(transport.getScenario());
         }
-        const [latest] = await Promise.all([
+        const [latest, inboxResp] = await Promise.all([
           transport.getPickup(session, { signal }) as Promise<GuestView>,
           transport.getInbox(session, null, { signal }).catch(() => null),
         ]);
@@ -184,6 +225,10 @@ export function GuestPage({
         }
 
         setView(latest);
+        if (inboxResp) {
+          setInboxItems((curr) => mergeInboxUnique(curr, inboxResp.items));
+          setNextCursor((currCursor) => currCursor ?? inboxResp.nextCursor);
+        }
         if (!latest.staleFeed) {
           setLastClientSyncMs(Date.now());
         }
@@ -225,10 +270,30 @@ export function GuestPage({
     30000
   );
 
+  async function loadEarlierInbox() {
+    if (!session || !nextCursor || inFlight) return;
+    setInFlight(true);
+    try {
+      const older = await transport.getInbox(session, nextCursor);
+      if (!mountedRef.current) return;
+      setInboxItems((curr) => mergeInboxUnique(curr, older.items));
+      setNextCursor(older.nextCursor);
+    } catch {
+      // Ignore transient pagination errors; polling preserves existing items
+    } finally {
+      actionInFlightRef.current = false;
+      if (mountedRef.current) {
+        setInFlight(false);
+      }
+    }
+  }
+
   async function submitReadiness(status: "READY" | "NEEDS_ASSISTANCE") {
-    if (!session || !view || inFlight || isOffline) return;
+    if (!session || !view || inFlight || actionInFlightRef.current || isOffline) return;
+    actionInFlightRef.current = true;
     setInFlight(true);
     setReconciledAlert(false);
+    setReadinessConflict(false);
     try {
       const updated = await transport.postReadiness(session, {
         status,
@@ -242,6 +307,7 @@ export function GuestPage({
     } catch (err) {
       if (isAbortError(err) || !mountedRef.current) return;
       if (err instanceof PeopleApiError && err.statusCode === 409) {
+        setReadinessConflict(true);
         await refreshAndReconcile();
       } else if (
         err instanceof PeopleApiError &&
@@ -252,6 +318,7 @@ export function GuestPage({
         setNetworkOffline(true);
       }
     } finally {
+      actionInFlightRef.current = false;
       if (mountedRef.current) {
         setInFlight(false);
       }
@@ -264,6 +331,9 @@ export function GuestPage({
     transport.setScenario(next);
     setAuthError(null);
     setReconciledAlert(false);
+    setReadinessConflict(false);
+    setInboxItems([]);
+    setNextCursor(null);
     if (!session) {
       void bootstrap();
     } else {
@@ -314,14 +384,14 @@ export function GuestPage({
   }
 
   const currentStepIdx = view ? WARM_WAIT_STEPS.indexOf(view.readinessState) : 0;
-  const visibleInbox = (view?.inbox ?? []).filter((entry) => !entry.suppressed);
-  const suppressedCount = (view?.inbox ?? []).filter((entry) => entry.suppressed).length;
+  const allInbox = inboxItems.length > 0 ? inboxItems : (view?.inbox ?? []);
+  const visibleInbox = allInbox.filter((entry) => !entry.suppressed);
+  const suppressedCount = allInbox.filter((entry) => entry.suppressed).length;
   const canProceedToGate =
     Boolean(view?.approachInstruction) &&
     view?.readinessState === "VEHICLE_AT_MEETING_POINT" &&
     Boolean(view?.meetingPoint);
 
-  // Wait-metric honesty: show actual outdoor wait ONLY when explicit valid outdoorApproachTimestamp exists
   const hasExplicitOutdoorWait =
     Boolean(view?.outdoorApproachTimestamp) &&
     !Number.isNaN(Date.parse(view?.outdoorApproachTimestamp ?? "")) &&
@@ -351,10 +421,10 @@ export function GuestPage({
             [
               "normal",
               "driver_arrived",
-              "offline",
+              "reassigned_suppress_old_inbox",
               "offline_then_reconcile",
-              "expired_401",
-              "forbidden_403",
+              "session_expired_401",
+              "guest_wrong_scope_403",
             ] as MockScenario[]
           ).map((sc) => (
             <button
@@ -382,12 +452,14 @@ export function GuestPage({
         <header
           style={{
             display: "flex",
+            flexWrap: "wrap",
             justifyContent: "space-between",
             alignItems: "center",
+            gap: "0.5rem",
             marginBottom: "0.75rem",
           }}
         >
-          <div>
+          <div style={{ minWidth: 0 }}>
             <span
               style={{
                 fontSize: "0.75rem",
@@ -517,7 +589,22 @@ export function GuestPage({
           </div>
         )}
 
-        {/* Approach instruction ONLY when current assigned driver confirmed arrival at this group's meeting point */}
+        {readinessConflict && (
+          <div
+            role="alert"
+            style={{
+              background: "#FBE9E9",
+              borderLeft: `4px solid ${PALETTE.red}`,
+              padding: "0.65rem 0.75rem",
+              borderRadius: "6px",
+              marginBottom: "0.75rem",
+              fontSize: "0.85rem",
+            }}
+          >
+            {t(locale, "guest.readinessConflict")}
+          </div>
+        )}
+
         {canProceedToGate && view ? (
           <section
             role="status"
@@ -566,7 +653,6 @@ export function GuestPage({
           </section>
         )}
 
-        {/* Honest wait metric display */}
         {(hasExplicitOutdoorWait ||
           (view?.readinessToPickupWaitMin !== null &&
             view?.readinessToPickupWaitMin !== undefined)) && (
@@ -593,7 +679,6 @@ export function GuestPage({
           </div>
         )}
 
-        {/* 6-step Warm Wait progression */}
         <ol
           aria-label={t(locale, "guest.warmWait")}
           style={{
@@ -626,7 +711,6 @@ export function GuestPage({
           })}
         </ol>
 
-        {/* Large keyboard-accessible controls (min 44px touch target) */}
         <div style={{ display: "grid", gap: "0.6rem", marginBottom: "1rem" }}>
           <button
             type="button"
@@ -708,7 +792,6 @@ export function GuestPage({
           </div>
         </div>
 
-        {/* Private recipient-only inbox */}
         <section style={{ borderTop: "1px solid #E2DED5", paddingTop: "0.75rem" }}>
           <h2 style={{ fontSize: "0.9rem", fontWeight: 700, margin: "0 0 0.45rem" }}>
             {t(locale, "guest.inboxTitle")}
@@ -736,6 +819,29 @@ export function GuestPage({
                 </li>
               ))}
             </ul>
+          )}
+          {nextCursor && (
+            <button
+              type="button"
+              disabled={inFlight}
+              onClick={() => void loadEarlierInbox()}
+              className="min-h-[44px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
+              style={{
+                marginTop: "0.55rem",
+                width: "100%",
+                minHeight: "44px",
+                background: "#FFFFFF",
+                color: PALETTE.navy,
+                border: "1px solid #C7C2B6",
+                borderRadius: "8px",
+                padding: "0.45rem 0.7rem",
+                fontWeight: 600,
+                fontSize: "0.85rem",
+                cursor: inFlight ? "not-allowed" : "pointer",
+              }}
+            >
+              {t(locale, "guest.loadEarlier")}
+            </button>
           )}
           {suppressedCount > 0 && (
             <p style={{ fontSize: "0.75rem", color: "#7B8794", marginTop: "0.4rem" }}>

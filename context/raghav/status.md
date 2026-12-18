@@ -1,22 +1,20 @@
 # Status
 
-Owner / task / state: Raghav (`IrrelevantGuy69`) / R4 (R1–R3 VERIFIED local/fixture; R4 both live adapters independently probed `LIVE_SUCCESS`, Aviationstack `+00:00` timezone offset check open for R5/C4) / ACTIVE -> REVIEW
-Updated IST / branch / base SHA / tested SHA / contract version: 2026-12-18 20:44 IST / dev/raghav / 0ca0386 / working tree (uncommitted) / v1
+Owner / task / state: Raghav (`IrrelevantGuy69`) / R6 (Local Harness, Full T06–T10 & T16 Prep + Visual Evidence — local harness VERIFIED; T16 integrated staging run PENDING_STAGING_DEPLOY) / ACTIVE -> REVIEW
+Updated IST / branch / base SHA / tested SHA / contract version: 2026-12-18 21:16 IST / dev/raghav / db9daa6 / working tree (uncommitted) / v1
 Completed and observable behavior:
-  - Implemented pure-stdlib `UrllibHttpClient`, secret redaction (`redact_secrets`), integer/HTTP-date `Retry-After` parsing, and rate-limit header capture in `packages/operations/src/operations/http_client.py`.
-  - Upgraded `providers.py` for RailRadar (`GET /v1/trains/{number}/live`, Bearer auth, `{ success, data, meta }`, exceptions, `currentLocation`, `401`/`403`/`404`/`422`/`429`, future-`actualAt` routed to `estimatedAt`, `SCHEDULED`/`ON_TIME` + `>5m` delay promoted to `DELAYED` while preserving `raw_provenance["providerStatus"]`) and Aviationstack (`GET /flights`, `access_key` redaction, `free_tier_mode` + discovery `limit=1`/`match_first`, ranked row match, null/partial `codeshared` safety, `landed` -> `baggage_ready=False`, `validation_error` + `error.code` mapping), preserving C4 `aws/src/poller/app.py` compatibility.
-  - Added quota-aware `PollingPlanner` (`RAILRADAR_POLICY`, `AVIATIONSTACK_POLICY`), independent `SourceHealth` (`build_source_health`), and redacted CLI probe (`python -m operations.live_probe --any-flight --limit 1 --inspect-keys`).
-  - Independently probed both live adapters (`LIVE_SUCCESS`): RailRadar `12919` (`498/500` monthly, `29/30` per-minute remaining) and Aviationstack `6E246` -> `DEL` discovery (`isMock: false`, `baggageReady: false` even with `data[].arrival.baggage` `str`, `arrival.delay: null`, `data[].live: null`, no rate-limit headers; earlier `AI801` confirmed clean `NO_RESULT`).
-  - Added `useOnlineStatus()`, reconnect `AbortController` + `reconcileInFlightRef` guards, removed `locale` from `bootstrap` deps, offline action gating + `Retry & Reconcile` alert, `offline_then_reconcile` mock scenario, independent `ArrivalHealth` UI, Wait-metric honesty in `GuestPage`, and 97/97 EN/HI copy parity in `web/src/people/`.
-  - Documented RailRadar + Aviationstack live findings in `docs/product/providers.md` and filed `context/raghav/requests/v1-people-wire-alignment.md`.
+  - Added T06/T08 provider fault scenarios (`fault_auth_401`, `fault_rate_limit_429`, `fault_5xx_circuit_open`, `fault_diversion_and_terminal_change`), `simulateDelayProposal(45)`, `getCoordinatorSnapshot()`, and explicit `item.status` display in `ArrivalHealth.tsx` + `mockApi.ts` + `types.ts`.
+  - Fixed rapid double-tap atomicity (`actionInFlightRef` synchronous guard in `DriverPage.tsx` and `GuestPage.tsx`), `WRONG_GATE` revocation of misleading guest approach banners (`mockApi.ts`), and responsive `360x640` mobile wrapping/overflow safeguards (`boxSizing: "border-box"`, `overflowWrap: "anywhere"`, `flexWrap: "wrap"`).
+  - Expanded standalone `tests/browser/` with local Coordinator mini-pane (`tests/browser/harness/main.tsx` at `/`), `.gitignore` (ignoring `node_modules/`, `artifacts/`, `*.webm`), and 4 new specs covering `r6-provider-faults.spec.ts` (T06/T08), `r6-driver-edge-cases.spec.ts` (T09 double-tap & `WRONG_GATE`), `r6-mobile-a11y.spec.ts` (T10 `360x640` & `390x844` overflow/touch/keyboard/ARIA/HI), and `t16-three-session-sync.spec.ts` (3-session sync supporting both local harness and remote `BASE_URL`).
+  - Added reusable demo clip recorder (`npm --prefix tests/browser run capture:demo`) generating 3 `.webm` clips into gitignored `tests/browser/artifacts/demo-clips/`, and documented full T06–T10 & T16 evidence in `docs/product/r6-browser-evidence.md`.
 Files changed / commands run / pass-fail counts / evidence path:
-  - `packages\operations\.venv\Scripts\pytest.exe packages\operations -v` -> 29 passed, 0 failed in 1.11s
-  - `packages\operations\.venv\Scripts\python.exe -m operations.live_probe --mode both --env-file __none__.env --inspect-keys` -> `SKIPPED_MISSING_ENV` (zero secrets printed)
-  - `node --experimental-strip-types` EN/HI parity -> EN: 97, HI: 97, missing: 0, extra: 0
-  - `.\web\node_modules\.bin\tsc.cmd -p web\tsconfig.json --noEmit` & strict `tsc` on `web/src/people/index.ts` -> 0 errors; `npm --prefix web run build` -> passed (31 modules)
-Environment: fixture | local | live provider (RailRadar `12919` `LIVE_SUCCESS`, `498/500` monthly / `29/30` min; Aviationstack `6E246` -> `DEL` `LIVE_SUCCESS`, no quota headers)
+  - `packages\operations\.venv\Scripts\pytest.exe packages\operations -v` -> 34 passed, 0 failed
+  - `node --experimental-strip-types` EN/HI parity -> EN: 112, HI: 112, missing: 0
+  - `.\web\node_modules\.bin\tsc.cmd -p web\tsconfig.json --noEmit`, strict `tsc` on `web\src\people\index.ts`, `npm --prefix tests/browser run typecheck`, `npm --prefix web run build` -> 0 errors (31 modules)
+  - `npm --prefix tests/browser test` (headless `msedge`, local harness `127.0.0.1:4173`) -> 22 passed, 0 failed
+  - `npm --prefix tests/browser run capture:demo` -> 3 `.webm` clips (`401357`, `557139`, `207490` bytes) saved in gitignored `tests/browser/artifacts/demo-clips/`
+Environment: local | fixture | browser harness (`127.0.0.1:4173`, headless `msedge`); deployed staging T16 run PENDING_STAGING_DEPLOY
 Dependency or decision needed / owner / fallback being used:
-  - Verify Aviationstack `+00:00` timestamp offset vs `arrival.timezone` against actual IST arrival time before treating as UTC in R5/C4 / `goel-raghav` + Raghav / `free_tier_mode` local filtering & `MockHttpClient`.
-  - `/v1/sessions/exchange` & `/v1/me/*` wire alignment (`context/raghav/requests/v1-people-wire-alignment.md`) / Ashmeet & `goel-raghav` / `mockApi.ts`.
-  - `web/src/shell.tsx` (`Slots`) wiring (`DriverPage`, `GuestPage`, `ArrivalHealth`) / Ashmeet / `web/src/people/index.ts` ready.
-Next independent task / integration check / known limits: Verify Aviationstack `+00:00` vs `arrival.timezone` handling for R5/C4, then implement `tests/browser/` Playwright journeys (`R6`/`T09`/`T10`/`T16`). Aviationstack does not emit rate-limit quota headers; `PollingPlanner` relies on local request budgeting (`100/month`).
+  - Wire `{ DriverPage, GuestPage, ArrivalHealth }` from `web/src/people/index.ts` into `web/src/main.tsx` (`origin/main` still uses `demoSlots`) / Ashmeet / standalone `tests/browser/harness/` when `BASE_URL` unset.
+  - Deploy integrated Amplify preview + AWS `/v1` staging routes for remote `BASE_URL=... npm --prefix tests/browser test` (`T16`) / `goel-raghav` + Ashmeet / `MockPeopleApi` multi-tab local double.
+Next independent task / integration check / known limits: Commit and open PR (`dev/raghav` -> `main`) after user approval, then execute `BASE_URL=https://<staging-url> npm --prefix tests/browser test` once `shell.tsx` wiring and Amplify preview are live.

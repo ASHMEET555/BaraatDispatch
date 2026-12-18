@@ -88,7 +88,7 @@ export function ArrivalHealth({
       aria-label={t(initialLocale, "arrivalHealth.title")}
       style={{
         display: "grid",
-        gridTemplateColumns: "repeat(auto-fit, minmax(15rem, 1fr))",
+        gridTemplateColumns: "repeat(auto-fit, minmax(min(15rem, 100%), 1fr))",
         gap: "0.75rem",
         margin: "0.5rem 0",
         minWidth: 0,
@@ -110,6 +110,8 @@ export function ArrivalHealth({
               borderRadius: "10px",
               padding: "0.75rem",
               fontSize: "0.85rem",
+              minWidth: 0,
+              overflowWrap: "anywhere",
             }}
           >
             <div
@@ -155,7 +157,9 @@ export function ArrivalHealth({
               </div>
             </div>
 
-            <div style={{ fontWeight: 600, marginBottom: "0.2rem" }}>{item.serviceNumber}</div>
+            <div style={{ fontWeight: 600, marginBottom: "0.2rem" }}>
+              {item.serviceNumber} · <span>{item.status}</span>
+            </div>
             <div style={{ color: "#52606D", fontSize: "0.78rem", marginBottom: "0.3rem" }}>
               {t(initialLocale, "arrivalHealth.provider")}: {item.providerName} ·{" "}
               {t(initialLocale, "arrivalHealth.age")}:{" "}

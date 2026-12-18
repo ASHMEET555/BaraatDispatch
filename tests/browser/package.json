@@ -1,0 +1,23 @@
+{
+  "name": "baraatdispatch-browser-tests",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "harness": "vite --config vite.config.ts --port 4173 --strictPort",
+    "test": "playwright test",
+    "typecheck": "tsc --noEmit",
+    "capture:demo": "node scripts/capture-demo.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.52.0",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^4.5.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8"
+  }
+}

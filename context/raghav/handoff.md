@@ -1,17 +1,20 @@
 # Handoff — Raghav (`IrrelevantGuy69`)
 
-## 2026-12-18 20:24 IST — Work Package R4 (`dev/raghav` over `0ca0386`)
+## 2026-12-18 21:16 IST — Work Package R6 (`dev/raghav` over `db9daa6`)
 
-### Ready for `goel-raghav` (`Raghav-Code-dt` / AWS C4–C5)
-- **Zero-dependency Python (`packages/operations/`):** `baraat-operations` remains 100% Python stdlib (`urllib.request`, `urllib.parse`, `email.utils`, etc.) with zero AWS SDK or third-party runtime dependencies.
-- **Backwards-compatible with C4 `aws/src/poller/app.py`:** `fetch_train(query, client, ...)` and `fetch_flight(query, client, ...)` keep all existing positional/keyword parameters intact, while adding optional `api_key=...` (RailRadar `Authorization: Bearer <key>`, Aviationstack `access_key=<key>` with `free_tier_mode=True`).
-- **Quota & Health helpers (`operations.polling`):** `PollingPlanner`, `RAILRADAR_POLICY`, `AVIATIONSTACK_POLICY`, `build_source_health`, and `parse_quota_remaining` support quota-aware polling and independent `SourceHealth` tracking.
-- **Redacted live probe CLI:** `python -m operations.live_probe --mode both` (with optional `--any-flight --limit 1 --inspect-keys`) independently probed both live providers (`LIVE_SUCCESS`):
-  - **RailRadar (`12919`):** `LIVE_SUCCESS` (`498/500` monthly, `29/30` per-minute remaining); `providers.py` routes future `actualAt` to `estimatedAt` and promotes `SCHEDULED`/`ON_TIME` + `>5m` delay to `DELAYED` while preserving `raw_provenance["providerStatus"]`.
-  - **Aviationstack (`6E246` → `DEL` discovery):** `LIVE_SUCCESS` (`serviceDate: 2026-12-19`, `status: SCHEDULED`, `scheduledAt: 2026-12-19T05:30:00+00:00`, `estimatedAt: null`, `actualAt: null`, `baggageReady: false` even with `data[].arrival.baggage` `str`, `codeshareAliases: []`, `isMock: false`, `arrival.delay: null`, `departure.delay: int`, `data[].live: null`; earlier `AI801` probe confirmed clean `NO_RESULT`). **R5/C4 caveat:** Aviationstack emits `+00:00` alongside `arrival.timezone` and sends no rate-limit quota headers — verify `+00:00` vs local airport time before treating as UTC in C4.
-- **Wire Alignment Proposal:** See `context/raghav/requests/v1-people-wire-alignment.md` for `/v1/sessions/exchange` and `/v1/me/*` reconciliation with `aws/src/api/app.py`.
+### Ready for Ashmeet (`ASHMEET555` / `web/src/main.tsx`, `web/src/shell.tsx`, `contracts/v1/`)
+- **Drop-in `Slots` Integration Ready (`web/src/people/index.ts`):** `DriverPage`, `GuestPage`, and `ArrivalHealth` accept optional props only, verified overflow-free down to `360x640`, `>= 44px` touch targets, full keyboard nav, `role="alert"`/`role="status"` live announcements, and `112/112` EN/HI copy parity.
+- **Note on `origin/main:web/src/main.tsx`:** Still mounts `demoSlots` placeholders; once `web/src/main.tsx` wires `{ DriverPage, GuestPage, ArrivalHealth }`, `tests/browser/tests/t16-three-session-sync.spec.ts` can point directly at `BASE_URL` without changing test code.
+- **Resilience Improvements (`web/src/people/`):** Added synchronous `actionInFlightRef` rapid double-tap locks in `DriverPage.tsx` and `GuestPage.tsx`, `WRONG_GATE` revocation of misleading guest approach banners in `mockApi.ts`, explicit `item.status` display in `ArrivalHealth.tsx`, and four `T06`/`T08` provider fault scenarios (`fault_auth_401`, `fault_rate_limit_429`, `fault_5xx_circuit_open`, `fault_diversion_and_terminal_change`).
 
-### Ready for Ashmeet (`ASHMEET555` / `contracts/v1/` & `web/src/shell.tsx`)
-- **`contracts/v1/` cross-check:** `normalize()` on `contracts/v1/arrival-updated.json` with `FreshnessPolicy(exit_buffer_min=10)` produces `predicted_readiness = 2026-12-19T05:55:00+05:30`, matching `contracts/v1/expected-delay.json` (`readyAt`).
-- **`web/src/people/` build-verified:** Strictly type-checks (`tsc --noEmit --strict`) and builds cleanly with `web/package.json` (`DriverPage`, `GuestPage`, `ArrivalHealth` accept optional props only, matching `Slots` in `web/src/shell.tsx`).
-- **Offline & Wait-Metric UI:** Added `useOnlineStatus()`, `Retry & Reconcile` instruction-change alert, `offline_then_reconcile` mock scenario, independent RailRadar/Aviationstack `ArrivalHealth` cards, explicit readiness-to-pickup vs outdoor wait labels, and 97/97 EN/HI copy parity.
+### Ready for `goel-raghav` (`Raghav-Code-dt` / Amplify Staging + AWS `/v1` Integration)
+- **T16 Three-Session Sync Command:** Once Amplify preview + `web/src/main.tsx` wiring are live, verify remote staging with:
+  ```powershell
+  $env:BASE_URL = "https://<staging-amplify-url>"
+  # Optional scoped tokens: $env:COORDINATOR_TOKEN, $env:DRIVER_TOKEN, $env:GUEST_TOKEN
+  npm --prefix tests/browser test
+  ```
+- **Local Evidence & Demo Capture Script (`docs/product/r6-browser-evidence.md`):**
+  - Local Playwright suite: `22 passed, 0 failed` on headless `msedge` (`T06`–`T10` & local `T16`). Deployed staging `T16` remains explicitly marked `PENDING_STAGING_DEPLOY` until `BASE_URL` is available.
+  - Demo clips script: `npm --prefix tests/browser run capture:demo` writes the 3 `.webm` demo clips (`01-guest-ready-and-fog-delay.webm`, `02-warm-wait-before-after-arrival.webm`, `03-final-pickup-completed.webm`) into gitignored `tests/browser/artifacts/demo-clips/`.
+  - Wire alignment reference: `context/raghav/requests/v1-people-wire-alignment.md`.

@@ -70,6 +70,15 @@ class ReadinessState(str, Enum):
     PICKED_UP = "PICKED_UP"
 
 
+class IssueKind(str, Enum):
+    BREAKDOWN = "BREAKDOWN"
+    TRAFFIC_BLOCK = "TRAFFIC_BLOCK"
+    WRONG_GATE = "WRONG_GATE"
+    GUEST_DELAY = "GUEST_DELAY"
+    ASSISTANCE_NEEDED = "ASSISTANCE_NEEDED"
+    OTHER = "OTHER"
+
+
 class Clock(Protocol):
     """Injectable clock interface for deterministic testing."""
 
@@ -267,9 +276,15 @@ class Run:
     boarded_group_ids: tuple[str, ...] = ()
     resolved_no_show_group_ids: tuple[str, ...] = ()
     issue_reported: str | None = None
+    issue_kind: IssueKind | None = None
+    issue_status: str | None = None  # PENDING_COORDINATOR_ACK | ACKNOWLEDGED | HANDED_OFF
+    issue_reported_at: datetime | None = None
     coordinator_ack_required: bool = False
     handoff_note: str | None = None
     onboard_groups_at_issue: tuple[str, ...] = ()
+    handed_off_group_ids: tuple[str, ...] = ()
+    handoff_target_run_id: str | None = None
+    handoff_target_cab_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -303,7 +318,12 @@ class DriverCommand:
     group_id: str | None = None
     meeting_point: str | None = None
     issue_reason: str | None = None
+    issue_kind: IssueKind | str | None = None
     handoff_note: str | None = None
+    reported_at: datetime | None = None
+    target_run_id: str | None = None
+    target_cab_id: str | None = None
+    removed_group_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -325,6 +345,7 @@ class TransitionRejection:
     message: str = ""
     retryable: bool = False
     current_revision: int | None = None
+    unresolved_group_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -342,6 +363,13 @@ class DriverProjection:
     next_legal_action: str | None
     last_sync_at: datetime | None
     coordinator_ack_required: bool = False
+    issue_kind: str | None = None
+    issue_status: str | None = None
+    issue_reported: str | None = None
+    handoff_note: str | None = None
+    handoff_target_run_id: str | None = None
+    handoff_target_cab_id: str | None = None
+    issue_reported_at: datetime | None = None
     is_mock: bool = False
 
 

@@ -26,6 +26,7 @@ from .models import (
     FrozenClock,
     Group,
     GuestProjection,
+    IssueKind,
     ManualOverride,
     Mode,
     NormalizationResult,
@@ -55,7 +56,7 @@ from .polling import (
     build_source_health,
     parse_quota_remaining,
 )
-from .projections import message, project
+from .projections import merge_inbox_entries, message, project
 from .providers import (
     CircuitBreaker,
     MockHttpClient,
@@ -90,6 +91,7 @@ __all__ = [
     "HttpNetworkError",
     "HttpResponse",
     "HttpTimeoutError",
+    "IssueKind",
     "ManualOverride",
     "MockHttpClient",
     "Mode",
@@ -123,6 +125,7 @@ __all__ = [
     "fetch_flight",
     "fetch_train",
     "inspect_json_schema",
+    "merge_inbox_entries",
     "message",
     "normalize",
     "parse_quota_remaining",
