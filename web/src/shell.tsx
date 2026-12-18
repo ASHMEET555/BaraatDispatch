@@ -2,6 +2,7 @@
 
 import { useState, type ComponentType } from 'react'
 import { replayScenario, scenarios, type Replay, type Scenario } from './simulator'
+import { DecisionEvidence } from './decision-evidence'
 import fixture from '../../contracts/v1/wedding-101.json'
 
 export type Board = Omit<typeof fixture, 'runs' | 'cabs'> & {
@@ -83,8 +84,12 @@ export function Shell({board, slots}: {board: Board; slots: Slots}) {
           </div></div></section>
       })}
     </div>
-    <div aria-live="polite">
-      {error && <p>{error}</p>}
+    <div>
+      <div role="status" aria-atomic="true">
+        {error || (busy ? 'Running simulation…' : result
+          ? `Replay complete. Revision ${current.revision}. ${result.changes.length} assignment changes. ${result.escalations.length} groups need a pickup.`
+          : '')}
+      </div>
       {result && <section className="decision">
         <h2>Simulation history</h2>
         <p>{result.changes.length} assignment changes · {result.escalations.length} groups need a pickup · {result.durationMs} ms local replay</p>
@@ -97,6 +102,7 @@ export function Shell({board, slots}: {board: Board; slots: Slots}) {
           <strong>{item.name}</strong> needs {item.seats} seats and {item.bags} bag spaces by {time.format(Date.parse(item.deadline))} IST.
           {Object.entries(item.rejections).map(([run, reason]) => <span key={run}> {cabName(run)}: {reason.toLowerCase().replaceAll('_', ' ')}.</span>)}
         </p>)}
+        <DecisionEvidence result={result} cabName={cabName} groupName={groupName} />
       </section>}
     </div>
   </>

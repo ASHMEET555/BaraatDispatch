@@ -7,6 +7,7 @@ from threading import Lock
 from time import perf_counter
 
 from allocation import instant, preview
+from evidence import explain_choices
 
 FIXTURE = Path(__file__).resolve().parents[2] / "contracts/v1/wedding-101.json"
 SCENARIOS = {
@@ -81,13 +82,21 @@ def repair(board, affected, budget):
 
 
 def replay(scenario, *, budget=50_000):
+    """Run one isolated fixture and retain evidence for every attempted write."""
     if scenario not in SCENARIOS:
         raise ValueError("Unknown simulator scenario")
     started = perf_counter()
     original = json.loads(FIXTURE.read_text(encoding="utf-8"))
     store = FixtureStore(original)
     history, escalations, rejections = [], [], {}
-    scope = "unchanged"
+    scope, decisions = "unchanged", {}
+    event_id = f"fixture-{scenario}"
+
+    def record(actor, outcome, base, solver_status=None):
+        # Only a successful write produces a resulting revision.
+        history.append(dict(actor=actor, outcome=outcome, baseRevision=base,
+                            resultingRevision=base + 1 if outcome == "COMMITTED" else None,
+                            observedRevision=store.read()["revision"], solverStatus=solver_status))
 
     def planner():
         candidate = store.read()
@@ -99,12 +108,14 @@ def replay(scenario, *, budget=50_000):
         return candidate, result, scope
 
     def publish(candidate, result):
+        base = candidate["revision"]
         if result["status"] != "READY":
-            history.append(dict(actor="Planner", outcome=result["status"]))
+            record("Planner", result["status"], base, result["status"])
             return
-        outcome = store.commit(candidate, event_id=f"fixture-{scenario}")
-        history.append(dict(actor="Planner", outcome=outcome))
+        outcome = store.commit(candidate, event_id=event_id)
+        record("Planner", outcome, base, result["status"])
         if outcome == "COMMITTED":
+            decisions.update(explain_choices(candidate, result))
             rejections.update(result["rejections"])
             for group in candidate["groups"]:
                 gid = group["groupId"]
@@ -120,26 +131,26 @@ def replay(scenario, *, budget=50_000):
         last_observed = fixture_clock - timedelta(minutes=20)
         # Model silence after the fixture feed's five-minute freshness window.
         if fixture_clock - last_observed > timedelta(minutes=5):
-            history.append(dict(actor="Feed", outcome="STALE_IGNORED"))
+            record("Feed", "STALE_IGNORED", original["revision"])
     else:
         candidate, result, scope = planner()
         if scenario in {"driver-first", "planner-first"}:
             driver = store.read()
             driver["runs"][1]["state"] = "EN_ROUTE"
             if scenario == "driver-first":
-                history.append(dict(actor="Driver", outcome=store.commit(driver)))
+                record("Driver", store.commit(driver), driver["revision"])
                 publish(candidate, result)
                 if history[-1]["outcome"] == "CONFLICT":
                     candidate, result, scope = planner()
                     publish(candidate, result)
             else:
                 publish(candidate, result)
-                history.append(dict(actor="Driver", outcome=store.commit(driver)))
+                record("Driver", store.commit(driver), driver["revision"])
         else:
             publish(candidate, result)
             if scenario == "duplicate" and history[-1]["outcome"] == "COMMITTED":
-                outcome = store.commit(candidate, event_id=f"fixture-{scenario}")
-                history.append(dict(actor="Feed", outcome=outcome))
+                outcome = store.commit(candidate, event_id=event_id)
+                record("Feed", outcome, candidate["revision"])
 
     board = store.read()
     before = {gid: run["runId"] for run in original["runs"] for gid in run["groupIds"]}
@@ -148,6 +159,7 @@ def replay(scenario, *, budget=50_000):
                     reason=rejections.get(gid, {}).get(before.get(gid)))
                for gid in sorted(before.keys() | after.keys()) if before.get(gid) != after.get(gid)]
     return dict(board=board, history=history, escalations=escalations, changes=changes, scope=scope,
+                eventId=event_id, decisions=decisions,
                 durationMs=round((perf_counter() - started) * 1000, 2))
 
 

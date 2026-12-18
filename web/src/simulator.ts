@@ -14,9 +14,26 @@ export const scenarios = {
 } as const
 
 export type Scenario = keyof typeof scenarios
+export interface Alternative {
+  runId: string
+  outcome: 'SELECTED' | 'BLOCKED' | 'NOT_SELECTED'
+  reason: string | null
+  waitMin: number
+  maxWaitMin: number
+  seatsNeeded: number
+  seatsAvailable: number
+  bagsNeeded: number
+  bagsAvailable: number
+}
+
 export interface Replay {
   board: Board
-  history: {actor: string; outcome: string}[]
+  eventId: string
+  history: {
+    actor: string; outcome: string; baseRevision: number; resultingRevision: number | null
+    observedRevision: number; solverStatus: string | null
+  }[]
+  decisions: Record<string, Alternative[]>
   changes: {groupId: string; previous: string | null; current: string | null; reason: string | null}[]
   escalations: {groupId: string; name: string; seats: number; bags: number; deadline: string; rejections: Record<string, string>}[]
   scope: string
