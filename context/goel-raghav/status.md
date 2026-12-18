@@ -1,0 +1,22 @@
+# Status
+
+- Owner: goel-raghav (`Raghav-Code-dt`)
+- Current task ID: C2
+- Status: VERIFIED
+- Updated IST / branch / base SHA / tested SHA / contract version: 2026-12-18 19:15 IST / dev/goel-raghav / bce369c / working tree / v1 (`contracts/v1/wedding-101.json`)
+- Completed work and observable behavior:
+  - Merged `origin/main` (`A1` contracts & web shell) into `dev/goel-raghav`.
+  - Implemented `ApiFunction` (`aws/src/api/app.py`) and wired all `/v1/*` routes in `aws/template.yaml` with Cognito JWT authorizer on coordinator routes and HMAC-SHA256 scoped session auth on `/v1/me/*`.
+  - Provisioned SSM Parameter Store `SecureString` secrets (`/baraat-dispatch/staging/session-signing-secret`, `train-api-key`, `flight-api-key`) and seeded `WED#101` from `contracts/v1/wedding-101.json` via `aws/scripts/seed_demo.py`.
+  - Verified live staging endpoints: unauthenticated board returns `401`, guest `G2` session exchange + `/v1/me/pickup` returns `Mehta` / `R1`, and Cognito JWT `GET /v1/weddings/101/board` returns `wid=101, rev=1, groups=4, cabs=3, runs=3`.
+- Files changed / commands run / pass-fail counts / evidence path:
+  - Changed: `aws/template.yaml`, `aws/src/api/app.py`, `aws/src/api/requirements.txt`, `aws/scripts/seed_demo.py`, `context/goel-raghav/status.md`, `context/goel-raghav/handoff.md`
+  - Commands: `sam validate --region ap-southeast-2` (pass), `sam build --use-container` (pass), `sam deploy --no-confirm-changeset` (pass), `seed_demo.py` (14 items seeded), live auth smoke tests (3/3 passed)
+  - Evidence: `context/goel-raghav/handoff.md`
+- Environment (fixture, local, AWS staging or live provider): AWS staging (`ap-southeast-2`)
+- Pending work: Ready for `C3` (versioned atomic writes, event receipts, transactional outbox, and solver packaging/stub).
+- Dependencies or decisions / owner / fallback:
+  - `packages/dispatch` solver (`ASHMEET555`, A2/A3) and `packages/operations` (`IrrelevantGuy69`, R2) — `POST` mutations currently return `202 ACCEPTED_STUB`.
+  - Live train/flight API keys (`IrrelevantGuy69`) — SSM placeholders set (`MOCK_*_UNSET`).
+- Blockers: None
+- Next action / integration check / known limits: Commit & push C2, then begin `C3` atomic writes and outbox.
