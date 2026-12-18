@@ -150,6 +150,7 @@ class FetchResult:
     skipped_completed: bool = False
     rate_limit_headers: dict[str, str] = field(default_factory=dict)
     top_level_keys: tuple[str, ...] = ()
+    schema_shape: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

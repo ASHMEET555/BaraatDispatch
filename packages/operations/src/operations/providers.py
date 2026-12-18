@@ -151,6 +151,9 @@ class PollingTracker:
         }:
             return True
         if obs.status == ArrivalStatus.ARRIVED and obs.actual_at is not None:
+            ref = obs.observed_at or obs.received_at
+            if _is_future_timestamp(obs.actual_at, ref, skew_min=2):
+                return False
             if obs.mode == Mode.TRAIN:
                 return True
             if obs.mode == Mode.FLIGHT and obs.baggage_ready:
@@ -168,6 +171,41 @@ class PollingTracker:
             self._completed[
                 self._key(obs.mode, token, query.service_date, query.destination)
             ] = obs
+
+
+def _ensure_aware(dt: datetime) -> datetime:
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+def _is_future_timestamp(ts: datetime, ref: datetime, skew_min: int = 2) -> bool:
+    return _ensure_aware(ts) > _ensure_aware(ref) + timedelta(minutes=skew_min)
+
+
+def inspect_json_schema(obj: Any, prefix: str = "", max_depth: int = 5) -> dict[str, str]:
+    """Return redacted JSON key paths and Python value types (no values or PII)."""
+    result: dict[str, str] = {}
+    if max_depth <= 0:
+        if prefix:
+            result[prefix] = type(obj).__name__
+        return result
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            key_path = f"{prefix}.{k}" if prefix else str(k)
+            if isinstance(v, (dict, list)):
+                result.update(inspect_json_schema(v, key_path, max_depth=max_depth - 1))
+            else:
+                result[key_path] = "null" if v is None else type(v).__name__
+    elif isinstance(obj, list):
+        arr_path = f"{prefix}[]" if prefix else "[]"
+        if not obj:
+            result[arr_path] = "empty_list"
+        else:
+            result.update(inspect_json_schema(obj[0], arr_path, max_depth=max_depth - 1))
+    elif prefix:
+        result[prefix] = "null" if obj is None else type(obj).__name__
+    return result
 
 
 def _parse_dt(value: Any) -> datetime | None:
@@ -244,6 +282,18 @@ def _map_json_error(
             status_code=status_code,
             retryable=True,
             retry_after_seconds=_parse_retry_after(rl_headers, now=now),
+            rate_limit_headers=rl_headers,
+        )
+    if lc == "validation_error":
+        ctx = err.get("context")
+        ctx_fields = ",".join(sorted(str(k) for k in ctx.keys())) if isinstance(ctx, dict) else ""
+        detail = f"validation_error ({ctx_fields})" if ctx_fields else "validation_error"
+        return TypedFault(
+            kind=FaultKind.SCHEMA_DRIFT,
+            provider=provider_name,
+            message=redact_secrets(f"{detail}: {err_msg}") if err_msg else detail,
+            status_code=status_code,
+            retryable=False,
             rate_limit_headers=rl_headers,
         )
     if uc == "TRAIN_NOT_RUNNING":
@@ -494,18 +544,56 @@ def _map_railradar_status(raw_status: Any, *, skipped: bool = False) -> ArrivalS
         "ONTIME": ArrivalStatus.ON_TIME,
         "RIGHT_TIME": ArrivalStatus.ON_TIME,
         "RUNNING": ArrivalStatus.ON_TIME,
+        "IN_TRANSIT": ArrivalStatus.ON_TIME,
+        "EN_ROUTE": ArrivalStatus.ON_TIME,
+        "ACTIVE": ArrivalStatus.ON_TIME,
+        "ON_TRACK": ArrivalStatus.ON_TIME,
+        "DEPARTED": ArrivalStatus.ON_TIME,
+        "STARTED": ArrivalStatus.ON_TIME,
         "DELAYED": ArrivalStatus.DELAYED,
         "LATE": ArrivalStatus.DELAYED,
         "ARRIVED": ArrivalStatus.ARRIVED,
+        "REACHED": ArrivalStatus.ARRIVED,
         "CANCELLED": ArrivalStatus.CANCELLED,
+        "PARTIAL_CANCELLED": ArrivalStatus.CANCELLED,
         "PARTIALLY_CANCELLED": ArrivalStatus.CANCELLED,
         "DIVERTED": ArrivalStatus.DIVERTED,
         "RESCHEDULED": ArrivalStatus.RESCHEDULED,
         "SKIPPED": ArrivalStatus.SKIPPED_STOP,
         "SKIPPED_STOP": ArrivalStatus.SKIPPED_STOP,
         "SCHEDULED": ArrivalStatus.SCHEDULED,
+        "NOT_STARTED": ArrivalStatus.SCHEDULED,
+        "YET_TO_START": ArrivalStatus.SCHEDULED,
+        "UPCOMING": ArrivalStatus.SCHEDULED,
     }
     return mapping.get(s, ArrivalStatus.UNKNOWN)
+
+
+def _extract_railradar_exception_status(exceptions: Any) -> tuple[ArrivalStatus | None, list[dict[str, Any]]]:
+    if not exceptions:
+        return None, []
+    items = [exceptions] if isinstance(exceptions, dict) else (exceptions if isinstance(exceptions, list) else [])
+    sanitized: list[dict[str, Any]] = []
+    exc_status: ArrivalStatus | None = None
+    for item in items:
+        entry = item if isinstance(item, dict) else {"type": str(item)}
+        raw_type = str(entry.get("type", entry.get("status", entry.get("code", "")))).upper()
+        sanitized.append(
+            {
+                "type": raw_type or "UNKNOWN",
+                "reason": redact_secrets(str(entry.get("reason", entry.get("message", ""))))[:120],
+            }
+        )
+        if exc_status is None:
+            if "CANCEL" in raw_type:
+                exc_status = ArrivalStatus.CANCELLED
+            elif "DIVERT" in raw_type:
+                exc_status = ArrivalStatus.DIVERTED
+            elif "RESCHED" in raw_type:
+                exc_status = ArrivalStatus.RESCHEDULED
+            elif "SKIP" in raw_type:
+                exc_status = ArrivalStatus.SKIPPED_STOP
+    return exc_status, sanitized
 
 
 def _parse_railradar_payload(
@@ -632,17 +720,8 @@ def _parse_railradar_payload(
                 top_level_keys=tuple(data.keys()),
             )
 
-    exceptions = inner.get("exceptions") or []
-    exc_status: ArrivalStatus | None = None
-    if isinstance(exceptions, list) and exceptions:
-        first_exc = exceptions[0] if isinstance(exceptions[0], dict) else {"type": str(exceptions[0])}
-        exc_type = str(first_exc.get("type", first_exc.get("status", ""))).upper()
-        if "CANCEL" in exc_type:
-            exc_status = ArrivalStatus.CANCELLED
-        elif "DIVERT" in exc_type:
-            exc_status = ArrivalStatus.DIVERTED
-        elif "RESCHED" in exc_type:
-            exc_status = ArrivalStatus.RESCHEDULED
+    exceptions = inner.get("exceptions")
+    exc_status, sanitized_exceptions = _extract_railradar_exception_status(exceptions)
 
     scheduled_at = _parse_dt(
         stop_record.get("scheduledAt")
@@ -666,13 +745,66 @@ def _parse_railradar_payload(
         or meta.get("observedAt")
         or meta.get("timestamp")
     )
-    skipped = bool(stop_record.get("skipped", False))
-    status = exc_status or _map_railradar_status(
-        stop_record.get("status")
-        or inner.get("status")
-        or inner.get("runningStatus"),
-        skipped=skipped,
+
+    # Guard against future arrival timestamps erroneously returned in actualAt/actualArrival
+    ref_now = observed_at or now
+    explicit_arrived_flag = stop_record.get(
+        "arrived", stop_record.get("hasArrived", stop_record.get("isReached"))
     )
+    if actual_at is not None and (
+        _is_future_timestamp(actual_at, ref_now, skew_min=2)
+        or explicit_arrived_flag is False
+    ):
+        if estimated_at is None:
+            estimated_at = actual_at
+        actual_at = None
+
+    skipped = bool(stop_record.get("skipped", False))
+    raw_status_candidate = (
+        stop_record.get("status")
+        or stop_record.get("liveStatus")
+        or inner.get("status")
+        or inner.get("currentStatus")
+        or inner.get("liveStatus")
+        or inner.get("runningStatus")
+        or inner.get("state")
+    )
+    status = exc_status or _map_railradar_status(raw_status_candidate, skipped=skipped)
+
+    # Derive active train status from delay / location / reached flags when status is missing/UNKNOWN
+    delay_val = stop_record.get(
+        "delayMinutes",
+        stop_record.get("delay", inner.get("delayMinutes", inner.get("delay"))),
+    )
+    delay_min: float | None = None
+    if isinstance(delay_val, (int, float)):
+        delay_min = float(delay_val)
+    elif scheduled_at is not None and (actual_at or estimated_at) is not None:
+        eff = actual_at or estimated_at
+        if eff is not None:
+            delay_min = (_ensure_aware(eff) - _ensure_aware(scheduled_at)).total_seconds() / 60.0
+
+    loc = inner.get("currentLocation")
+    safe_loc: dict[str, Any] | None = None
+    if isinstance(loc, dict):
+        safe_loc = {
+            k: loc[k]
+            for k in ("segmentProgress", "speedKmh", "bearingDegrees")
+            if k in loc and isinstance(loc[k], (int, float))
+        }
+
+    if status == ArrivalStatus.UNKNOWN:
+        if actual_at is not None and (
+            explicit_arrived_flag is True or not _is_future_timestamp(actual_at, ref_now, skew_min=2)
+        ):
+            status = ArrivalStatus.ARRIVED
+        elif delay_min is not None and delay_min > 0:
+            status = ArrivalStatus.DELAYED
+        elif safe_loc or estimated_at is not None:
+            status = ArrivalStatus.ON_TIME
+    elif status == ArrivalStatus.ON_TIME and delay_min is not None and delay_min > 0:
+        status = ArrivalStatus.DELAYED
+
     is_mock = bool(data.get("isMock", inner.get("isMock", False)))
     source = str(
         data.get("source")
@@ -702,7 +834,8 @@ def _parse_railradar_payload(
         raw_provenance={
             "overnight": bool(inner.get("overnight", False)),
             "stopSequence": stop_seq,
-            "exceptions": exceptions if isinstance(exceptions, list) else [],
+            "exceptions": sanitized_exceptions,
+            "currentLocation": safe_loc,
         },
     )
     return FetchResult(
@@ -710,6 +843,7 @@ def _parse_railradar_payload(
         observation=obs,
         rate_limit_headers=rl_headers,
         top_level_keys=tuple(data.keys()),
+        schema_shape=inspect_json_schema(data),
     )
 
 
@@ -743,7 +877,7 @@ def _parse_aviationstack_payload(
         raise ValueError("Missing data[] in Aviationstack payload")
 
     q_svc = _normalize_iata(query.service_number)
-    matched: list[dict[str, Any]] = []
+    matched: list[tuple[int, dict[str, Any]]] = []
     for row in rows:
         if not isinstance(row, dict):
             continue
@@ -760,7 +894,16 @@ def _parse_aviationstack_payload(
         codeshared = flight.get("codeshared") if isinstance(flight.get("codeshared"), dict) else {}
         cs_iata = _normalize_iata(str(codeshared.get("flight_iata") or ""))
         if q_svc in (flight_iata, flight_num, cs_iata) or not (flight_iata or flight_num):
-            matched.append(row)
+            score = 0
+            if arr_iata == query.destination.upper():
+                score += 4
+            if row_date and str(row_date) == query.service_date:
+                score += 4
+            if flight_iata == q_svc or cs_iata == q_svc:
+                score += 2
+            if not codeshared:
+                score += 1
+            matched.append((score, row))
 
     if not matched:
         return FetchResult(
@@ -774,20 +917,22 @@ def _parse_aviationstack_payload(
             ),
             rate_limit_headers=rl_headers,
             top_level_keys=tuple(data.keys()),
+            schema_shape=inspect_json_schema(data),
         )
 
-    row = matched[0]
+    matched.sort(key=lambda item: item[0], reverse=True)
+    row = matched[0][1]
     arrival = row.get("arrival") if isinstance(row.get("arrival"), dict) else {}
     flight = row.get("flight") if isinstance(row.get("flight"), dict) else {}
     codeshared = flight.get("codeshared") if isinstance(flight.get("codeshared"), dict) else {}
 
     marketed_iata = str(flight.get("iata") or query.service_number).upper()
-    if codeshared:
-        operating_service = str(
-            codeshared.get("flight_iata")
-            or f"{codeshared.get('airline_iata', '')}{codeshared.get('flight_number', '')}"
-            or marketed_iata
-        ).upper()
+    cs_airline = str(codeshared.get("airline_iata") or "").strip().upper()
+    cs_number = str(codeshared.get("flight_number") or "").strip().upper()
+    cs_flight_iata = str(codeshared.get("flight_iata") or "").strip().upper()
+    cs_combined = f"{cs_airline}{cs_number}" if (cs_airline and cs_number) else ""
+    if codeshared and (cs_flight_iata or cs_combined):
+        operating_service = cs_flight_iata or cs_combined
         aliases = (marketed_iata,) if marketed_iata and marketed_iata != operating_service else ()
     else:
         operating_service = marketed_iata
@@ -831,6 +976,7 @@ def _parse_aviationstack_payload(
         observation=obs,
         rate_limit_headers=rl_headers,
         top_level_keys=tuple(data.keys()),
+        schema_shape=inspect_json_schema(data),
     )
 
 

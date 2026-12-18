@@ -78,6 +78,7 @@ export function GuestPage({
 
   const browserOnline = useOnlineStatus();
   const wasOfflineRef = useRef(false);
+  const reconcileInFlightRef = useRef(false);
   const preOfflineSnapshotRef = useRef<{
     revision: number;
     readinessState: ReadinessState;
@@ -117,7 +118,7 @@ export function GuestPage({
         const token = initialToken ?? stripped ?? (isMockTransport ? "gst-g1" : "");
         if (!token) {
           if (mountedRef.current) {
-            setAuthError({ code: 401, message: t(locale, "common.expiredBody") });
+            setAuthError({ code: 401, message: "Session expired" });
           }
           return;
         }
@@ -142,7 +143,7 @@ export function GuestPage({
         }
       }
     },
-    [initialToken, isMockTransport, locale, transport]
+    [initialToken, isMockTransport, transport]
   );
 
   useEffect(() => {
@@ -155,7 +156,8 @@ export function GuestPage({
 
   const refreshAndReconcile = useCallback(
     async (signal?: AbortSignal, allowMockReconcile = false): Promise<boolean> => {
-      if (!session) return true;
+      if (!session || reconcileInFlightRef.current) return true;
+      reconcileInFlightRef.current = true;
       try {
         if (allowMockReconcile && isMockTransport) {
           transport.reconcileAfterOffline();
@@ -199,15 +201,20 @@ export function GuestPage({
         }
         setNetworkOffline(true);
         return false;
+      } finally {
+        reconcileInFlightRef.current = false;
       }
     },
     [isMockTransport, session, transport]
   );
 
   useEffect(() => {
-    if (browserOnline && session && wasOfflineRef.current) {
-      void refreshAndReconcile(undefined, true);
-    }
+    if (!browserOnline || !session || !wasOfflineRef.current) return;
+    const controller = new AbortController();
+    void refreshAndReconcile(controller.signal, true);
+    return () => {
+      controller.abort();
+    };
   }, [browserOnline, refreshAndReconcile, session]);
 
   useVisibilityAwarePolling(
@@ -314,11 +321,13 @@ export function GuestPage({
     view?.readinessState === "VEHICLE_AT_MEETING_POINT" &&
     Boolean(view?.meetingPoint);
 
-  // Wait-metric honesty: show actual outdoor wait ONLY when explicit outdoorApproachTimestamp exists
+  // Wait-metric honesty: show actual outdoor wait ONLY when explicit valid outdoorApproachTimestamp exists
   const hasExplicitOutdoorWait =
     Boolean(view?.outdoorApproachTimestamp) &&
+    !Number.isNaN(Date.parse(view?.outdoorApproachTimestamp ?? "")) &&
     view?.actualOutdoorWaitMin !== null &&
-    view?.actualOutdoorWaitMin !== undefined;
+    view?.actualOutdoorWaitMin !== undefined &&
+    view.actualOutdoorWaitMin >= 0;
 
   return (
     <main

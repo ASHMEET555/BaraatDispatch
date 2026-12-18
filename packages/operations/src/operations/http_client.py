@@ -43,12 +43,12 @@ class HttpNetworkError(Exception):
 
 
 _SECRET_QUERY_RE = re.compile(
-    r"((?:access_key|apiKey|api_key|token)=)([^&\s]+)",
+    r"((?:access_key|apiKey|api_key|token|key)=)([^&\s]+)",
     re.IGNORECASE,
 )
 _BEARER_RE = re.compile(r"(Bearer\s+)([^\s,;\"']+)", re.IGNORECASE)
 _HEADER_KEY_RE = re.compile(
-    r"(['\"]?(?:Authorization|X-Api-Key|apiKey|access_key)['\"]?\s*[:=]\s*['\"]?)([^'\",\s}]+)",
+    r"(['\"]?(?:Authorization|X-Api-Key|apiKey|api_key|access_key)['\"]?\s*[:=]\s*['\"]?)([^'\",\s}]+)",
     re.IGNORECASE,
 )
 

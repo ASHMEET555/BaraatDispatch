@@ -6,7 +6,7 @@
 - **Zero-dependency Python (`packages/operations/`):** `baraat-operations` remains 100% Python stdlib (`urllib.request`, `urllib.parse`, `email.utils`, etc.) with zero AWS SDK or third-party runtime dependencies.
 - **Backwards-compatible with C4 `aws/src/poller/app.py`:** `fetch_train(query, client, ...)` and `fetch_flight(query, client, ...)` keep all existing positional/keyword parameters intact, while adding optional `api_key=...` (RailRadar `Authorization: Bearer <key>`, Aviationstack `access_key=<key>` with `free_tier_mode=True`).
 - **Quota & Health helpers (`operations.polling`):** `PollingPlanner`, `RAILRADAR_POLICY`, `AVIATIONSTACK_POLICY`, `build_source_health`, and `parse_quota_remaining` support quota-aware polling and independent `SourceHealth` tracking.
-- **Redacted live probe CLI:** `python -m operations.live_probe --mode both` probes RailRadar and Aviationstack independently from env vars and redacts all secrets (`[REDACTED]`).
+- **Redacted live probe CLI:** `python -m operations.live_probe --mode both` (with optional `--inspect-keys` for redacted JSON key-type inspection) probes RailRadar (`LIVE_SUCCESS` observed on `12919`, `499/500` monthly quota) and Aviationstack (pending rotated live probe) independently from env vars and redacts all secrets (`[REDACTED]`).
 - **Wire Alignment Proposal:** See `context/raghav/requests/v1-people-wire-alignment.md` for `/v1/sessions/exchange` and `/v1/me/*` reconciliation with `aws/src/api/app.py`.
 
 ### Ready for Ashmeet (`ASHMEET555` / `contracts/v1/` & `web/src/shell.tsx`)

@@ -43,7 +43,11 @@ def _get_env(name: str, dotenv_vars: dict[str, str], default: str = "") -> str:
     return os.environ.get(name, "").strip() or dotenv_vars.get(name, "").strip() or default
 
 
-def probe_train_live(dotenv_vars: dict[str, str] | None = None) -> dict[str, Any]:
+def probe_train_live(
+    dotenv_vars: dict[str, str] | None = None,
+    *,
+    inspect_keys: bool = False,
+) -> dict[str, Any]:
     env_map = dotenv_vars if dotenv_vars is not None else _load_dotenv_if_present()
     api_key = _get_env("TRAIN_API_KEY", env_map)
     if not api_key or api_key.startswith("MOCK_"):
@@ -79,7 +83,7 @@ def probe_train_live(dotenv_vars: dict[str, str] | None = None) -> dict[str, Any
     )
     if res.ok and res.observation:
         obs = res.observation
-        return {
+        out: dict[str, Any] = {
             "provider": "railradar",
             "mode": "TRAIN",
             "outcome": "LIVE_SUCCESS",
@@ -97,6 +101,9 @@ def probe_train_live(dotenv_vars: dict[str, str] | None = None) -> dict[str, Any
                 "isMock": obs.is_mock,
             },
         }
+        if inspect_keys:
+            out["schemaShape"] = res.schema_shape
+        return out
 
     fault = res.fault
     return {
@@ -115,7 +122,11 @@ def probe_train_live(dotenv_vars: dict[str, str] | None = None) -> dict[str, Any
     }
 
 
-def probe_flight_live(dotenv_vars: dict[str, str] | None = None) -> dict[str, Any]:
+def probe_flight_live(
+    dotenv_vars: dict[str, str] | None = None,
+    *,
+    inspect_keys: bool = False,
+) -> dict[str, Any]:
     env_map = dotenv_vars if dotenv_vars is not None else _load_dotenv_if_present()
     api_key = _get_env("FLIGHT_API_KEY", env_map)
     if not api_key or api_key.startswith("MOCK_"):
@@ -151,7 +162,7 @@ def probe_flight_live(dotenv_vars: dict[str, str] | None = None) -> dict[str, An
     )
     if res.ok and res.observation:
         obs = res.observation
-        return {
+        out_f: dict[str, Any] = {
             "provider": "aviationstack",
             "mode": "FLIGHT",
             "outcome": "LIVE_SUCCESS",
@@ -170,6 +181,9 @@ def probe_flight_live(dotenv_vars: dict[str, str] | None = None) -> dict[str, An
                 "isMock": obs.is_mock,
             },
         }
+        if inspect_keys:
+            out_f["schemaShape"] = res.schema_shape
+        return out_f
 
     fault = res.fault
     return {
@@ -188,7 +202,12 @@ def probe_flight_live(dotenv_vars: dict[str, str] | None = None) -> dict[str, An
     }
 
 
-def run_probe(mode: str = "both", env_file: str | None = None) -> dict[str, Any]:
+def run_probe(
+    mode: str = "both",
+    env_file: str | None = None,
+    *,
+    inspect_keys: bool = False,
+) -> dict[str, Any]:
     dotenv_vars = _load_dotenv_if_present(Path(env_file) if env_file else None)
     report: dict[str, Any] = {
         "probedAt": datetime.now(IST).isoformat(),
@@ -196,9 +215,9 @@ def run_probe(mode: str = "both", env_file: str | None = None) -> dict[str, Any]
         "results": {},
     }
     if mode in ("train", "both"):
-        report["results"]["train"] = probe_train_live(dotenv_vars)
+        report["results"]["train"] = probe_train_live(dotenv_vars, inspect_keys=inspect_keys)
     if mode in ("flight", "both"):
-        report["results"]["flight"] = probe_flight_live(dotenv_vars)
+        report["results"]["flight"] = probe_flight_live(dotenv_vars, inspect_keys=inspect_keys)
     return json.loads(redact_secrets(json.dumps(report)))
 
 
@@ -206,8 +225,13 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Independent redacted live provider probe")
     parser.add_argument("--mode", choices=("train", "flight", "both"), default="both")
     parser.add_argument("--env-file", default=None)
+    parser.add_argument(
+        "--inspect-keys",
+        action="store_true",
+        help="Include redacted JSON key paths and value types without raw values or PII",
+    )
     args = parser.parse_args(argv)
-    report = run_probe(mode=args.mode, env_file=args.env_file)
+    report = run_probe(mode=args.mode, env_file=args.env_file, inspect_keys=args.inspect_keys)
     print(redact_secrets(json.dumps(report, indent=2)))
     return 0
 

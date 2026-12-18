@@ -1,6 +1,8 @@
 # Provider Integration Specifications (R1–R4)
 
-> **Status:** Live adapters implemented in `packages/operations/` (`UrllibHttpClient`, `fetch_train`, `fetch_flight`, `PollingPlanner`, `live_probe.py`). Never commit real API keys, tokens, or unredacted payloads. Live provider checks remain unverified until real credentials are injected and probed cleanly.
+> **Status:** Live adapters implemented in `packages/operations/` (`UrllibHttpClient`, `fetch_train`, `fetch_flight`, `PollingPlanner`, `live_probe.py`). Never commit real API keys, tokens, or unredacted payloads.
+> - **RailRadar (`12919`):** Live probe succeeded (`LIVE_SUCCESS`, `499/500` monthly quota observed 2026-12-18 20:26 IST); future-`actualAt` & status extraction parser fix applied and regression-tested locally.
+> - **Aviationstack:** Pending rotated live probe — **not** `VERIFIED` yet.
 
 ---
 
@@ -28,7 +30,7 @@
 | Field | Value |
 | --- | --- |
 | **Provider Name** | Aviationstack (`aviationstack`) |
-| **Default Base URL** | `https://api.aviationstack.com/v1` (override via `FLIGHT_API_BASE_URL`, preserving `http://` if configured for free tier) |
+| **Default Base URL** | `https://api.aviationstack.com/v1` (HTTPS is now supported on all Aviationstack plans, including free; overridable via `FLIGHT_API_BASE_URL`) |
 | **Endpoint** | `GET /flights` |
 | **Authentication Scheme** | Query param `access_key=<FLIGHT_API_KEY>` (strictly redacted from all errors, logs, URLs, and provenance) |
 | **Query Parameters** | `flight_iata` (or `flight_number`), `arr_iata`, optional `flight_date` (omitted when `free_tier_mode=True` to avoid plan restrictions; filtered locally by `flight_date` + `arrival.iata`) |
@@ -49,9 +51,9 @@ Run from the repository root (`packages/operations/.venv` active or explicit Pyt
 # Dry-run without keys (prints SKIPPED_MISSING_ENV cleanly):
 packages\operations\.venv\Scripts\python.exe -m operations.live_probe --mode both
 
-# Probe train or flight independently with environment variables set:
-packages\operations\.venv\Scripts\python.exe -m operations.live_probe --mode train
-packages\operations\.venv\Scripts\python.exe -m operations.live_probe --mode flight
+# Probe train or flight independently with environment variables set (add --inspect-keys for redacted key paths/types only):
+packages\operations\.venv\Scripts\python.exe -m operations.live_probe --mode train --inspect-keys
+packages\operations\.venv\Scripts\python.exe -m operations.live_probe --mode flight --inspect-keys
 ```
 
 Environment variables read (never printed or committed):

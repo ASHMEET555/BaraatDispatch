@@ -64,6 +64,7 @@ from .providers import (
     RetryPolicy,
     fetch_flight,
     fetch_train,
+    inspect_json_schema,
 )
 from .transitions import transition
 
@@ -121,6 +122,7 @@ __all__ = [
     "extract_rate_limit_headers",
     "fetch_flight",
     "fetch_train",
+    "inspect_json_schema",
     "message",
     "normalize",
     "parse_quota_remaining",

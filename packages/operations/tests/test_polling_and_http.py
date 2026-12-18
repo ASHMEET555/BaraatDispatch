@@ -422,3 +422,122 @@ def test_live_probe_missing_env_and_contracts_v1_cross_check(monkeypatch):
     assert res.readiness is not None
     assert res.readiness.predicted_readiness == datetime.fromisoformat(expected_delay["readyAt"])
     assert parse_retry_after("30") == 30
+
+
+def test_railradar_future_actual_at_routed_to_estimated_and_status_derived():
+    # Regression for 2026-12-18T20:26 IST 12919 live probe
+    clock = FrozenClock(datetime(2026, 12, 18, 20, 26, tzinfo=IST))
+    tracker = PollingTracker()
+    payload = {
+        "success": True,
+        "data": {
+            "trainNumber": "12919",
+            "journeyDate": "2026-12-18",
+            "observedAt": "2026-12-18T20:24:59+05:30",
+            "currentLocation": {
+                "segmentProgress": 0.42,
+                "speedKmh": 84.5,
+                "bearingDegrees": 15.0,
+            },
+            "route": [
+                {
+                    "stationCode": "NDLS",
+                    "stopSequence": 14,
+                    "scheduledAt": "2026-12-19T04:15:00+05:30",
+                    "estimatedAt": None,
+                    "actualAt": "2026-12-19T04:42:00+05:30",  # Future relative to observedAt!
+                }
+            ],
+        },
+        "meta": {"requestId": "req-12919"},
+    }
+    client = MockHttpClient([HttpResponse(200, payload), HttpResponse(404, {"error": "none"})])
+    q = ArrivalQuery("101", "T1", Mode.TRAIN, "12919", "2026-12-18", "NDLS", stop_sequence=14)
+    res = fetch_train(q, client, polling_tracker=tracker, clock=clock)
+    assert res.ok is True and res.observation is not None
+    assert res.observation.actual_at is None
+    assert res.observation.estimated_at == datetime(2026, 12, 19, 4, 42, tzinfo=IST)
+    assert res.observation.status == ArrivalStatus.DELAYED
+    assert res.observation.raw_provenance["currentLocation"]["speedKmh"] == 84.5
+    assert res.schema_shape["data.currentLocation.speedKmh"] == "float"
+    # Future arrival must NOT mark service terminal in PollingTracker
+    res2 = fetch_train(q, client, polling_tracker=tracker, clock=clock)
+    assert res2.skipped_completed is False
+
+
+def test_aviationstack_empty_partial_codeshare_and_validation_error():
+    clock = FrozenClock(datetime(2026, 12, 19, 5, 0, tzinfo=IST))
+    no_sleep = RetryPolicy(max_attempts=1, sleep_fn=lambda _: None)
+
+    # Empty data[] -> NO_RESULT
+    empty_res = fetch_flight(
+        ArrivalQuery("101", "F1", Mode.FLIGHT, "AI801", "2026-12-19", "DEL"),
+        MockHttpClient([HttpResponse(200, {"pagination": {"count": 0}, "data": []})]),
+        retry_policy=no_sleep,
+        clock=clock,
+    )
+    assert empty_res.ok is False and empty_res.fault is not None
+    assert empty_res.fault.kind == FaultKind.NO_RESULT
+
+    # Partial/null codeshared + null delay preserved + exact flight_date row preferred
+    multi_rows = {
+        "data": [
+            {
+                "flight_date": None,
+                "flight_status": "scheduled",
+                "arrival": {"iata": "DEL", "delay": None, "scheduled": "2026-12-19T05:30:00+05:30"},
+                "flight": {"iata": "AI801", "number": "801", "codeshared": None},
+            },
+            {
+                "flight_date": "2026-12-19",
+                "flight_status": "active",
+                "arrival": {
+                    "iata": "DEL",
+                    "terminal": "T3",
+                    "delay": None,
+                    "scheduled": "2026-12-19T05:30:00+05:30",
+                    "estimated": "2026-12-19T05:45:00+05:30",
+                },
+                "flight": {
+                    "iata": "AI801",
+                    "number": "801",
+                    "codeshared": {"airline_iata": "AI", "flight_number": None},
+                },
+            },
+        ]
+    }
+    res = fetch_flight(
+        ArrivalQuery("101", "F1", Mode.FLIGHT, "AI801", "2026-12-19", "DEL"),
+        MockHttpClient([HttpResponse(200, multi_rows)]),
+        retry_policy=no_sleep,
+        clock=clock,
+    )
+    assert res.ok is True and res.observation is not None
+    assert res.observation.status == ArrivalStatus.IN_FLIGHT
+    assert res.observation.operating_service == "AI801"
+    assert res.observation.raw_provenance["delay"] is None
+
+    # validation_error preserves safe context field names without secrets
+    val_err = fetch_flight(
+        ArrivalQuery("101", "F1", Mode.FLIGHT, "AI801", "2026-12-19", "DEL"),
+        MockHttpClient(
+            [
+                HttpResponse(
+                    422,
+                    {
+                        "error": {
+                            "code": "validation_error",
+                            "message": "Invalid flight_date access_key=secret123",
+                            "context": {"flight_date": ["invalid"]},
+                        }
+                    },
+                )
+            ]
+        ),
+        retry_policy=no_sleep,
+        clock=clock,
+    )
+    assert val_err.fault is not None and val_err.fault.kind == FaultKind.SCHEMA_DRIFT
+    assert "flight_date" in val_err.fault.message
+    assert "secret123" not in val_err.fault.message
+

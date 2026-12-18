@@ -72,6 +72,7 @@ export function DriverPage({
 
   const browserOnline = useOnlineStatus();
   const wasOfflineRef = useRef(false);
+  const reconcileInFlightRef = useRef(false);
   const preOfflineSnapshotRef = useRef<{
     revision: number;
     runVersion: number | null;
@@ -112,7 +113,7 @@ export function DriverPage({
         const token = initialToken ?? stripped ?? (isMockTransport ? "drv-d1" : "");
         if (!token) {
           if (mountedRef.current) {
-            setAuthError({ code: 401, message: t(locale, "common.expiredBody") });
+            setAuthError({ code: 401, message: "Session expired" });
           }
           return;
         }
@@ -137,7 +138,7 @@ export function DriverPage({
         }
       }
     },
-    [initialToken, isMockTransport, locale, transport]
+    [initialToken, isMockTransport, transport]
   );
 
   useEffect(() => {
@@ -150,7 +151,8 @@ export function DriverPage({
 
   const refreshAndReconcile = useCallback(
     async (signal?: AbortSignal, allowMockReconcile = false): Promise<boolean> => {
-      if (!session) return true;
+      if (!session || reconcileInFlightRef.current) return true;
+      reconcileInFlightRef.current = true;
       try {
         if (allowMockReconcile && isMockTransport) {
           transport.reconcileAfterOffline();
@@ -195,6 +197,8 @@ export function DriverPage({
         }
         setNetworkOffline(true);
         return false;
+      } finally {
+        reconcileInFlightRef.current = false;
       }
     },
     [isMockTransport, session, transport]
@@ -202,9 +206,12 @@ export function DriverPage({
 
   // Trigger reconciliation automatically when browser comes back online
   useEffect(() => {
-    if (browserOnline && session && wasOfflineRef.current) {
-      void refreshAndReconcile(undefined, true);
-    }
+    if (!browserOnline || !session || !wasOfflineRef.current) return;
+    const controller = new AbortController();
+    void refreshAndReconcile(controller.signal, true);
+    return () => {
+      controller.abort();
+    };
   }, [browserOnline, refreshAndReconcile, session]);
 
   // Stop polling once run is COMPLETED; back off on hidden tabs and repeated errors
