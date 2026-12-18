@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import json
 import os
+import random
 import time
 from decimal import Decimal
 from typing import Any
@@ -13,7 +14,20 @@ import boto3
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
+from solver_stub import solve_stub
+from transactions import (
+    ALLOWED_DRIVER_TRANSITIONS,
+    TransactionConflictError,
+    TransactionLimitError,
+    _to_ddb,
+    build_event_repair_actions,
+    execute_transact_write,
+    load_consistent_snapshot,
+    payload_hash,
+)
+
 _dynamodb = boto3.resource("dynamodb")
+_ddb_client = boto3.client("dynamodb")
 _ssm = boto3.client("ssm")
 
 _SIGNING_SECRET_CACHE: str | None = None
@@ -238,11 +252,171 @@ def _handle_me_inbox(table: Any, session: dict[str, Any]) -> dict[str, Any]:
     return _resp(200, {"actorId": actor_id, "messages": res.get("Items", [])})
 
 
+def _handle_post_events(table: Any, wedding_id: str, body: dict[str, Any], idempotency_key: str, trace_id: str) -> dict[str, Any]:
+    event_id = (body.get("eventId") or "").strip()
+    if not event_id:
+        return _err(400, "MISSING_EVENT_ID", "eventId is required", trace_id)
+    idem_key = idempotency_key or f"event:{event_id}"
+    req_hash = payload_hash(body)
+
+    existing = table.get_item(Key={"PK": f"WED#{wedding_id}", "SK": f"IDEMPOTENCY#{idem_key}"}, ConsistentRead=True).get("Item")
+    if existing:
+        if existing.get("requestHash") != req_hash:
+            return _err(409, "IDEMPOTENCY_CONFLICT", "Idempotency key reused with different payload", trace_id)
+        return _resp(200, existing["responseBody"])
+
+    table_name = os.environ["TABLE_NAME"]
+    for attempt in range(3):
+        try:
+            snapshot = load_consistent_snapshot(table, wedding_id)
+            if not snapshot:
+                return _err(404, "WEDDING_NOT_FOUND", "Wedding not found", trace_id)
+            proposal = solve_stub(snapshot, body)
+            actions, _, result_summary = build_event_repair_actions(
+                table_name, wedding_id, snapshot["revision"], body, proposal, idem_key, req_hash
+            )
+            execute_transact_write(_ddb_client, actions)
+            return _resp(200, result_summary)
+        except TransactionLimitError as exc:
+            return _err(422, "TRANSACTION_LIMIT_EXCEEDED", str(exc), trace_id)
+        except TransactionConflictError:
+            if attempt < 2:
+                time.sleep(0.05 * (2**attempt) + random.uniform(0, 0.05))
+                continue
+            return _err(409, "REVISION_CONFLICT", "Concurrent update conflict; pending intervention", trace_id, retryable=True)
+    return _err(503, "REPAIR_FAILED", "Exhausted retries", trace_id, retryable=True)
+
+
+def _handle_driver_action(table: Any, session: dict[str, Any], run_id: str, body: dict[str, Any], idempotency_key: str, trace_id: str) -> dict[str, Any]:
+    if session.get("role") != "driver":
+        return _err(403, "FORBIDDEN", "Only assigned drivers may update run state", trace_id)
+    wedding_id = session["weddingId"]
+    actor_id = session["actorId"]
+    pk = f"WED#{wedding_id}"
+
+    expected_rev = body.get("expectedRevision")
+    run_version = body.get("runVersion")
+    target_state = (body.get("action") or body.get("state") or "").strip().upper()
+    if expected_rev is None or run_version is None or not target_state:
+        return _err(400, "MISSING_FIELDS", "expectedRevision, runVersion, and action are required", trace_id)
+
+    idem_key = idempotency_key or f"run:{run_id}:{actor_id}:{run_version}:{target_state}"
+    req_hash = payload_hash(body)
+    existing = table.get_item(Key={"PK": pk, "SK": f"IDEMPOTENCY#{idem_key}"}, ConsistentRead=True).get("Item")
+    if existing:
+        if existing.get("requestHash") != req_hash:
+            return _err(409, "IDEMPOTENCY_CONFLICT", "Idempotency key reused with different payload", trace_id)
+        return _resp(200, existing["responseBody"])
+
+    allowed_from = [k for k, v in ALLOWED_DRIVER_TRANSITIONS.items() if v == target_state]
+    if not allowed_from:
+        return _err(422, "INVALID_ACTION", f"Unsupported driver state: {target_state}", trace_id)
+
+    new_rev = int(expected_rev) + 1
+    new_run_ver = int(run_version) + 1
+    new_commitment = "LOCKED" if target_state in ("EN_ROUTE", "ARRIVED", "PICKED_UP", "COMPLETED") else "CONFIRMED"
+    now_iso = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    ttl = int(time.time()) + 7 * 24 * 3600
+
+    result_body = {
+        "weddingId": wedding_id,
+        "runId": run_id,
+        "state": target_state,
+        "commitment": new_commitment,
+        "runVersion": new_run_ver,
+        "revision": new_rev,
+    }
+    table_name = os.environ["TABLE_NAME"]
+    actions = [
+        {
+            "Update": {
+                "TableName": table_name,
+                "Key": _to_ddb({"PK": pk, "SK": "PLAN"}),
+                "ConditionExpression": "revision = :exp_rev",
+                "UpdateExpression": "SET revision = :new_rev",
+                "ExpressionAttributeValues": _to_ddb({":exp_rev": int(expected_rev), ":new_rev": new_rev}),
+            }
+        },
+        {
+            "Update": {
+                "TableName": table_name,
+                "Key": _to_ddb({"PK": pk, "SK": f"RUN#{run_id}"}),
+                "ConditionExpression": "driverId = :drv AND #ver = :exp_ver AND #st = :from_st",
+                "UpdateExpression": "SET #st = :to_st, commitment = :comm, #ver = :new_ver",
+                "ExpressionAttributeNames": {"#st": "state", "#ver": "version"},
+                "ExpressionAttributeValues": _to_ddb(
+                    {
+                        ":drv": actor_id,
+                        ":exp_ver": int(run_version),
+                        ":from_st": allowed_from[0],
+                        ":to_st": target_state,
+                        ":comm": new_commitment,
+                        ":new_ver": new_run_ver,
+                    }
+                ),
+            }
+        },
+        {
+            "Put": {
+                "TableName": table_name,
+                "Item": _to_ddb(
+                    {
+                        "PK": pk,
+                        "SK": f"OUTBOX#{new_rev:06d}#{run_id}#DRIVER_{target_state}",
+                        "messageKey": f"{wedding_id}:{new_rev}:{run_id}:DRIVER_{target_state}",
+                        "recipientScope": run_id,
+                        "revision": new_rev,
+                        "changeKind": f"DRIVER_{target_state}",
+                        "attemptCount": 0,
+                        "deliveryState": "PENDING",
+                        "createdAt": now_iso,
+                        "ttl": ttl,
+                    }
+                ),
+                "ConditionExpression": "attribute_not_exists(PK)",
+            }
+        },
+        {
+            "Put": {
+                "TableName": table_name,
+                "Item": _to_ddb(
+                    {
+                        "PK": pk,
+                        "SK": f"IDEMPOTENCY#{idem_key}",
+                        "requestHash": req_hash,
+                        "statusCode": 200,
+                        "responseBody": result_body,
+                        "ttl": ttl,
+                    }
+                ),
+                "ConditionExpression": "attribute_not_exists(PK)",
+            }
+        },
+    ]
+
+    try:
+        execute_transact_write(_ddb_client, actions)
+        return _resp(200, result_body)
+    except TransactionConflictError:
+        plan = table.get_item(Key={"PK": pk, "SK": "PLAN"}, ConsistentRead=True).get("Item", {})
+        return _resp(
+            409,
+            {
+                "code": "STALE_VERSION",
+                "message": "Schedule revision or run version changed; refresh manifest",
+                "traceId": trace_id,
+                "retryable": False,
+                "currentRevision": plan.get("revision"),
+            },
+        )
+
+
 def lambda_handler(event: dict[str, Any], context: object) -> dict[str, Any]:
     trace_id = event.get("requestContext", {}).get("requestId", "local")
     route_key = event.get("routeKey", "")
     path_params = event.get("pathParameters") or {}
     headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
+    idempotency_key = (headers.get("idempotency-key") or "").strip()
     table = _dynamodb.Table(os.environ["TABLE_NAME"])
 
     try:
@@ -257,9 +431,11 @@ def lambda_handler(event: dict[str, Any], context: object) -> dict[str, Any]:
         if route_key == "GET /v1/weddings/{id}/decisions":
             return _handle_get_decisions(table, path_params["id"], trace_id)
 
+        if route_key == "POST /v1/weddings/{id}/events":
+            return _handle_post_events(table, path_params["id"], body, idempotency_key, trace_id)
+
         if route_key in {
             "POST /v1/weddings/{id}/imports",
-            "POST /v1/weddings/{id}/events",
             "POST /v1/weddings/{id}/simulations",
         }:
             return _resp(
@@ -285,6 +461,8 @@ def lambda_handler(event: dict[str, Any], context: object) -> dict[str, Any]:
                 return _handle_me_pickup(table, session, trace_id)
             if route_key == "GET /v1/me/inbox":
                 return _handle_me_inbox(table, session)
+            if route_key == "POST /v1/me/runs/{id}/actions":
+                return _handle_driver_action(table, session, path_params["id"], body, idempotency_key, trace_id)
             return _resp(
                 202,
                 {
