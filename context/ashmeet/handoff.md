@@ -38,3 +38,11 @@ Open the coordinator in the local Vite server, choose a simulation and select **
 - Oracle: seed values 0–49 vary seats required, bags and wait limits. The tests independently enumerate candidate assignments, then compare the lexicographic objective. G1 independently checks 81 complete combinations.
 
 The race store is in-memory and per replay. C-Type owns the DynamoDB write path, scopes, receipts and outbox. Raghav's latest people work remains separate. The local replay does not exercise AWS or verify cloud authorization.
+
+## A7 planner repair
+
+The merged allocator failed to import because the budget guard was outside the function. The fix distinguishes a search that finishes on its final budget unit from one with an unexplored branch. An unproven incumbent returns TIMEOUT and publishes no planner revision.
+
+All 75 existing dispatch tests passed. The two new budget-edge tests brought the total to 77. The production build passed. Headless Edge verified the delay, both race orders, reset and reduced motion. With the reduced-motion rule removed in the test page, only the two changed rows animated.
+
+The README documents the local rehearsal and planner objective. goel-raghav owns replacing the AWS proposal stub and verifying both race orders in staging. Ashmeet owns shell registration after v1 wire alignment.
