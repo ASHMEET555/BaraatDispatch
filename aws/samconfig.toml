@@ -1,0 +1,9 @@
+version = 0.1
+
+[default.global.parameters]
+stack_name = "baraat-dispatch-staging"
+region = "ap-southeast-2"
+resolve_s3 = true
+confirm_changeset = false
+capabilities = "CAPABILITY_IAM"
+parameter_overrides = "StageName=staging AllowedOrigin=http://localhost:5173"

@@ -1,0 +1,207 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: BaraatDispatch — Phase C1 SAM baseline (HTTP API, Cognito, DynamoDB, Health Stub)
+
+Parameters:
+  StageName:
+    Type: String
+    Default: staging
+    AllowedValues:
+      - staging
+      - demo
+  AllowedOrigin:
+    Type: String
+    Default: http://localhost:5173
+    Description: CORS origin for local Vite dev or Amplify Hosting URL
+  BudgetAlertEmail:
+    Type: String
+    Default: ''
+    Description: Optional email for AWS Budgets $10/month alert (leave blank to skip)
+
+Conditions:
+  HasBudgetEmail: !Not [!Equals [!Ref BudgetAlertEmail, '']]
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Architectures:
+      - x86_64
+    Timeout: 10
+    MemorySize: 256
+    Environment:
+      Variables:
+        STAGE: !Ref StageName
+        TABLE_NAME: !Ref DispatchTable
+        POWERTOOLS_SERVICE_NAME: baraat-dispatch
+
+Resources:
+  # ---------------------------------------------------------------------------
+  # Storage: Single-table DynamoDB (WED#<id> partition + Streams + TTL)
+  # ---------------------------------------------------------------------------
+  DispatchTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub baraat-dispatch-${StageName}
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      StreamSpecification:
+        StreamViewType: NEW_AND_OLD_IMAGES
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+
+  # ---------------------------------------------------------------------------
+  # Identity: Cognito User Pool for Coordinators
+  # ---------------------------------------------------------------------------
+  CoordinatorUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub baraat-dispatch-coordinators-${StageName}
+      UsernameAttributes:
+        - email
+      AutoVerifiedAttributes:
+        - email
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireLowercase: true
+          RequireUppercase: true
+          RequireNumbers: true
+          RequireSymbols: false
+      Schema:
+        - Name: email
+          AttributeDataType: String
+          Required: true
+          Mutable: true
+
+  CoordinatorUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: !Sub baraat-dispatch-web-${StageName}
+      UserPoolId: !Ref CoordinatorUserPool
+      GenerateSecret: false
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_USER_PASSWORD_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+      AccessTokenValidity: 60
+      IdTokenValidity: 60
+      RefreshTokenValidity: 7
+      TokenValidityUnits:
+        AccessToken: minutes
+        IdToken: minutes
+        RefreshToken: days
+
+  # ---------------------------------------------------------------------------
+  # API: Amazon API Gateway HTTP API (v2) with JWT Authorizer & Throttling
+  # ---------------------------------------------------------------------------
+  DispatchHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: !Ref StageName
+      CorsConfiguration:
+        AllowOrigins:
+          - !Ref AllowedOrigin
+        AllowMethods:
+          - GET
+          - POST
+          - OPTIONS
+        AllowHeaders:
+          - Authorization
+          - Content-Type
+          - Idempotency-Key
+          - X-Trace-Id
+        MaxAge: 300
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 50
+        ThrottlingRateLimit: 25
+      Auth:
+        Authorizers:
+          CognitoJwtAuthorizer:
+            IdentitySource: $request.header.Authorization
+            JwtConfiguration:
+              issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${CoordinatorUserPool}
+              audience:
+                - !Ref CoordinatorUserPoolClient
+
+  # ---------------------------------------------------------------------------
+  # Compute: C1 Health & Stub Endpoint
+  # ---------------------------------------------------------------------------
+  HealthFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/baraat-dispatch-health-${StageName}
+      RetentionInDays: 7
+
+  HealthFunction:
+    Type: AWS::Serverless::Function
+    DependsOn: HealthFunctionLogGroup
+    Properties:
+      FunctionName: !Sub baraat-dispatch-health-${StageName}
+      CodeUri: src/health/
+      Handler: app.lambda_handler
+      Description: C1 baseline health and stub verification endpoint
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:DescribeTable
+                - dynamodb:GetItem
+              Resource: !GetAtt DispatchTable.Arn
+      Events:
+        GetHealth:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref DispatchHttpApi
+            Path: /v1/health
+            Method: GET
+
+  # ---------------------------------------------------------------------------
+  # Cost Control: Optional $10/month AWS Budget Alert
+  # ---------------------------------------------------------------------------
+  MonthlyCostBudget:
+    Type: AWS::Budgets::Budget
+    Condition: HasBudgetEmail
+    Properties:
+      Budget:
+        BudgetName: !Sub baraat-dispatch-${StageName}-10usd
+        BudgetLimit:
+          Amount: 10
+          Unit: USD
+        TimeUnit: MONTHLY
+        BudgetType: COST
+      NotificationsWithSubscribers:
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 80
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address: !Ref BudgetAlertEmail
+
+Outputs:
+  ApiBaseUrl:
+    Description: Base URL for the HTTP API stage
+    Value: !Sub https://${DispatchHttpApi}.execute-api.${AWS::Region}.amazonaws.com/${StageName}
+  DispatchTableName:
+    Description: DynamoDB single-table name
+    Value: !Ref DispatchTable
+  CognitoUserPoolId:
+    Description: Cognito User Pool ID for Coordinators
+    Value: !Ref CoordinatorUserPool
+  CognitoClientId:
+    Description: Cognito App Client ID for Web App
+    Value: !Ref CoordinatorUserPoolClient
+  AwsRegion:
+    Description: Deployed AWS Region
+    Value: !Ref AWS::Region

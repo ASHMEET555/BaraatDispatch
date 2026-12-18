@@ -1,0 +1,22 @@
+# Status
+
+- Owner: goel-raghav (`Raghav-Code-dt`)
+- Current task ID: C1
+- Status: VERIFIED
+- Updated IST / branch / base SHA / tested SHA / contract version: 2026-12-18 19:00 IST / dev/goel-raghav / 6393912 / 6393912 (working tree) / v1 (pending A1)
+- Completed work and observable behavior:
+  - Renamed `context/c-type/` to `context/goel-raghav/` and updated `.github/CODEOWNERS` and `AGENTS.md`.
+  - Verified AWS Builders account (`ap-southeast-2`, Lambda ConcurrentExecutions=400, Unzipped=250 MB, Zipped=50 MB).
+  - Authored SAM baseline (`aws/template.yaml`, `aws/samconfig.toml`, `aws/src/health/app.py`) with HTTP API v2, Cognito User Pool/Client, on-demand DynamoDB (`PK`/`SK` + Streams + TTL), 7-day log retention, and optional `$10/mo` Budget alert.
+  - Built with `sam build --use-container`, deployed stack `baraat-dispatch-staging` to `ap-southeast-2`, and smoke-tested `GET /v1/health` returning `200` with `tableStatus: ACTIVE`.
+- Files changed / commands run / pass-fail counts / evidence path:
+  - Changed: `.github/CODEOWNERS`, `AGENTS.md`, `context/goel-raghav/*`, `aws/template.yaml`, `aws/samconfig.toml`, `aws/src/health/app.py`, `aws/src/health/requirements.txt`, `docs/cloud/c1-baseline.md`
+  - Commands: `sam validate --region ap-southeast-2` (pass), `sam build --use-container` (pass), `sam deploy --no-confirm-changeset --no-fail-on-empty-changeset` (pass), `Invoke-RestMethod .../staging/v1/health` (200 OK, `tableStatus: ACTIVE`)
+  - Evidence: `docs/cloud/c1-baseline.md` and `context/goel-raghav/handoff.md`
+- Environment (fixture, local, AWS staging or live provider): AWS staging (`ap-southeast-2`)
+- Pending work: Ready for `C2` (API Gateway `/v1` routes, authorizer wiring, DynamoDB seeding for `WED#101`, and secret injection).
+- Dependencies or decisions / owner / fallback:
+  - `contracts/v1/` OpenAPI/JSON schemas and G1 fixture (`ASHMEET555`, A1) — using `stub: true` health endpoint as fallback.
+  - Provider API credentials (`IrrelevantGuy69`, R1/R2) — not yet needed for C1.
+- Blockers: None
+- Next action / integration check / known limits: Commit & push C1 to `dev/goel-raghav` (or open PR), then start `C2`.
