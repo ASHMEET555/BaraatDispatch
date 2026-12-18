@@ -1,22 +1,19 @@
 # Status
 
 - Owner: Raghav
-- Current task ID: R1, R2
-- Status: VERIFIED (fixture/local)
-- Updated IST / branch / base SHA / tested SHA / contract version: 2026-12-18 19:02 IST / dev/raghav / 39eabc0 / working tree (uncommitted) / v1 (provisional from plan.md)
+- Current task ID: R1, R2, R3
+- Status: VERIFIED (R1/R2 pytest) | ACTIVE -> REVIEW (R3 local fixture UI)
+- Updated IST / branch / base SHA / tested SHA / contract version: 2026-12-18 19:12 IST / dev/raghav / 39eabc0 / working tree (uncommitted) / v1 (aligned with origin/dev/ashmeet A1)
 - Completed work and observable behavior:
-  - Scaffolded pure-Python `packages/operations/` (`baraat-operations`) with zero AWS SDK dependencies and injectable `HttpClient`, `Clock`, `RetryPolicy`, `CircuitBreaker`, `QueryDeduplicator`, and `PollingTracker`.
-  - Implemented and audited `fetch_train`, `fetch_flight`, `normalize`, `transition`, `project`, and `message` against `plan.md` Sections 4, 6, and 8 (`T06`–`T10`).
-  - Fixed audit gaps: preserved missing timestamps as `None` (no `now` or `0`-delay substitution), added `PollingTracker` to stop polling completed services, added repeated-station disambiguation, codeshare alias deduplication, `"LANDED"` flight mapping (`baggage_ready=False`), two-observation marginal hysteresis with immediate early-readiness/failure/exception triggers, pooled-trip `PICK_UP` guard, and `REPORT_ISSUE` documented handoff + coordinator ack gate before `COMPLETE`.
-  - Added redacted Wedding 101 / G1 fixtures (`isMock: true`, `source: "MOCK_FIXTURE"` / `"MOCK_TRAIN_API"` / `"MOCK_FLIGHT_API"`) and `docs/product/providers.md`.
-  - Updated provisional `web/src/people/types.ts` and EN/HI `web/src/people/i18n.ts`.
+  - R1 + R2: Pure-Python `packages/operations/` (`baraat-operations`) with train/flight adapters, normalization/freshness/hysteresis, driver transitions, scoped projections, redacted G1 fixtures, and `docs/product/providers.md`.
+  - R3: Implemented `web/src/people/` scoped `/v1` transport (`client.ts` with token URL stripping and visibility-aware polling), Golden Fixture G1 local API doubles (`mockApi.ts` with `normal`, `driver_arrived`, `offline`, `stale_409`, `expired_401`, `forbidden_403`, `manual_override` simulation switches), `DriverPage.tsx`, `GuestPage.tsx` (6-step Warm Wait + EN/HI + isolated family scope), `ArrivalHealth.tsx` (independent train/flight health cards), and barrel `index.ts`.
+  - Aligned `web/src/people/` slot components (`DriverPage`, `GuestPage`, `ArrivalHealth` with zero required props) and G1 IDs (`R1`–`R3`, `Cab 01`–`Cab 03`, `D1`–`D3`, `G1`–`G4`, `T1`, `T2`, `F1`, `F2`) with Ashmeet's A1 `origin/dev/ashmeet` (`9f17cf0`).
 - Files changed / commands run / pass-fail counts / evidence path:
-  - Files: `packages/operations/pyproject.toml`, `packages/operations/src/operations/{__init__,models,providers,normalize,transitions,projections}.py`, `packages/operations/fixtures/wedding_101_g1.json`, `packages/operations/tests/{test_providers,test_normalize,test_transitions_and_projections}.py`, `docs/product/providers.md`, `web/src/people/{types.ts,i18n.ts}`, `context/raghav/{status.md,handoff.md}`
-  - Command: `packages\operations\.venv\Scripts\pytest.exe packages\operations -v`
-  - Result: 20 passed, 0 failed in 0.08s
+  - `packages/operations/`: `packages\operations\.venv\Scripts\pytest.exe packages\operations -v` -> 20 passed, 0 failed in 0.08s
+  - `web/src/people/`: `node --experimental-strip-types` syntax & i18n parity check on `types.ts` & `i18n.ts` -> passed (69 EN keys, 69 HI keys). Note: `tsc --noEmit && vite build` not run here because `web/package.json` and `web/node_modules` are on `origin/dev/ashmeet` and not installed on `dev/raghav`.
 - Environment (fixture, local, AWS staging or live provider): fixture / local
 - Dependencies or decisions / owner / fallback:
-  - Ashmeet (`A1`): `contracts/v1/` schemas and `web/` shell/route slots (`DriverPage`, `GuestPage`, `ArrivalHealth`). Fallback: provisional types in `web/src/people/types.ts` and `plan.md` Section 4 examples.
-  - C-Type (`C1`/`C2`): Lambda environment packaging for `baraat-operations`, secret injection (`TRAIN_API_*`, `FLIGHT_API_*`), and `/sessions/exchange` + `/me/*` API endpoints. Fallback: `MockHttpClient` and local fixtures.
-- Blockers: Live provider names/formats/keys not yet injected; `contracts/v1/` and `web/` shell not yet published.
-- Next action / integration check / known limits: Start R3 UI components in `web/src/people/` against local doubles once authorized, and align `web/src/people/types.ts` with `contracts/v1/` when A1 lands.
+  - Ashmeet (`A1`): `origin/dev/ashmeet` published `contracts/v1/wedding-101.json` and `web/src/shell.tsx` (`Slots`). Ready for Ashmeet to wire `import { DriverPage, GuestPage, ArrivalHealth } from './people'` once merged.
+  - C-Type (`C1`/`C2`): `origin/dev/c-type` has no new commits yet; `createHttpPeopleClient` targets `/v1/sessions/exchange`, `/v1/me/pickup`, `/v1/me/runs/{id}/actions`, `/v1/me/readiness`, and `/v1/me/inbox`. Fallback: `defaultMockPeopleClient` (`MockPeopleApi`).
+- Blockers: `web/node_modules` not installed on `dev/raghav`; C-Type endpoints and live provider credentials pending.
+- Next action / integration check / known limits: Commit and PR `dev/raghav` when authorized; run `tsc --noEmit && vite build` once merged with Ashmeet's `web/` shell and `npm ci`; start R4/T16 browser tests (`tests/browser/`).
