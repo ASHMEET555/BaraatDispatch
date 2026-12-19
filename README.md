@@ -11,7 +11,9 @@ npm ci --prefix web
 npm --prefix web run dev
 ```
 
-Open the local URL Vite prints. Choose **45-minute delay** and run the simulation. Mehta moves from Cab 01 to Cab 02, and the three other pickups stay put. Choose **Race: driver starts first** to see Cab 02 lock and the planner retry on Cab 03. Reset restores the original schedule.
+Open the local URL Vite prints. The **Coordinator**, **Driver**, and **Guest** views share the wedding 101 demo in tabs of the same browser profile. Select **Apply +45 min fog delay** on the coordinator, then use **Start journey** and **Arrived** in the driver view. The guest sees the updated pickup instruction at Gate 4. **Arrivals** shows the simulated train and flight feeds. **Reset demo** returns the shared fixture to revision 1.
+
+Open **Planner replay** to run the Python allocator separately. Choose **Race: driver starts first** to see Cab 02 lock and the planner retry on Cab 03. Planner replays leave the shared people demo unchanged.
 
 ```sh
 python -m pip install pytest
@@ -26,7 +28,7 @@ The Python planner filters explicit departures by readiness, wait limits, seats,
 
 The React and Vite coordinator shows the resulting timeline diff and escalation details. The local simulator checks the board revision before each write, so a departure and repair based on the same revision cannot both commit. The dispatch suite covers both write orders and checks 50 seeded fixtures against independent exhaustive enumeration.
 
-The simulator is development-only. It uses an in-memory store and a bounded exact search over fixture departures. The AWS planner still uses a fixture proposal stub for commits, and the coordinator currently starts with the demo transport. Live integration status is tracked in the [team handoffs](context/).
+The simulator is development-only. It uses an in-memory store and a bounded exact search over fixture departures. The AWS planner still uses a fixture proposal stub for commits, and the web app currently uses the local people transport. Live integration status is tracked in the [team handoffs](context/).
 
 See the [submission write-up and evidence review](docs/dispatch/a9-write-up.md) for decisions, credits and release checks.
 

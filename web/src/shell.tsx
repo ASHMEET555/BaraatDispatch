@@ -1,42 +1,22 @@
 /// <reference types="vite/client" />
 
-import { useState, type ComponentType } from 'react'
+import { useState } from 'react'
 import { replayScenario, scenarios, type Replay, type Scenario } from './simulator'
 import { DecisionEvidence } from './decision-evidence'
-import fixture from '../../contracts/v1/wedding-101.json'
+import type fixture from '../../contracts/v1/wedding-101.json'
 
 export type Board = Omit<typeof fixture, 'runs' | 'cabs'> & {
   runs: (typeof fixture.runs[number] & {state?: string})[]
   cabs: (typeof fixture.cabs[number] & {available?: boolean})[]
 }
 export interface Transport { loadBoard(weddingId: string): Promise<Board> }
-export interface Slots {
-  DriverPage: ComponentType
-  GuestPage: ComponentType
-  ArrivalHealth: ComponentType
-}
 
-// Each consumer receives an independent copy of the synthetic board.
-export const demoTransport: Transport = {
-  async loadBoard(id) {
-    if (id !== fixture.weddingId) throw new Error('Unknown fixture')
-    return structuredClone(fixture)
-  }
-}
-export const demoSlots: Slots = {
-  DriverPage: () => <h1>Driver fixture placeholder</h1>,
-  GuestPage: () => <h1>Guest fixture placeholder</h1>,
-  ArrivalHealth: () => <small>Simulated arrivals</small>
-}
-
-export function Shell({board, slots}: {board: Board; slots: Slots}) {
+export function PlannerPreview({board}: {board: Board}) {
   const [scenario, setScenario] = useState<Scenario>('delay')
   const [result, setResult] = useState<Replay>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  if (location.pathname === '/driver') return <slots.DriverPage />
-  if (location.pathname === '/guest') return <slots.GuestPage />
-  const canReplay = import.meta.env.DEV && board.weddingId === fixture.weddingId && board.revision === fixture.revision
+  const canReplay = import.meta.env.DEV
   const current = result?.board ?? board
   const start = Date.parse(board.clock)
   const time = new Intl.DateTimeFormat('en-GB', {timeZone: board.timezone, hour: '2-digit', minute: '2-digit'})
@@ -56,13 +36,15 @@ export function Shell({board, slots}: {board: Board; slots: Slots}) {
     }
   }
 
-  return <>
-    <header className="masthead"><strong>BaraatDispatch</strong><slots.ArrivalHealth /></header>
+  return <main className="app-main">
     <div className="heading">
-      <div><p>Coordinator · Wedding {board.weddingId}</p><h1>Pickup timeline</h1>
+      <div><p className="eyebrow">Isolated fixture · Wedding {board.weddingId}</p><h1>Planner replay</h1>
         <p>{board.origin} → {board.destination} · {time.format(start)} IST · Revision {current.revision}</p>
       </div>
     </div>
+    {canReplay
+      ? <p>Run the Python allocator against a fresh fixture. Replays leave the shared people demo unchanged.</p>
+      : <p>Python replay controls are available on the local development server.</p>}
     {canReplay && <div className="sim-controls">
       <label>Simulation <select disabled={busy} value={scenario} onChange={event => setScenario(event.target.value as Scenario)}>
         {Object.entries(scenarios).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
@@ -105,5 +87,5 @@ export function Shell({board, slots}: {board: Board; slots: Slots}) {
         <DecisionEvidence result={result} cabName={cabName} groupName={groupName} />
       </section>}
     </div>
-  </>
+  </main>
 }
