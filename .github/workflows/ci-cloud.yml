@@ -9,6 +9,8 @@ on:
 jobs:
   cloud-tests:
     runs-on: ubuntu-latest
+    env:
+      AWS_DEFAULT_REGION: ap-southeast-2
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
