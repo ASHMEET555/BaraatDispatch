@@ -1,4 +1,4 @@
-"""Cloud adapter for BaraatDispatch web shell (Cognito config, API transport, scoped people calls)."""
+/** Cloud adapter for BaraatDispatch web shell (Cognito config, API transport, scoped people calls). */
 
 import type { Board, Transport } from '../shell'
 
