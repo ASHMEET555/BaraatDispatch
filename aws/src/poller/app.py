@@ -2,21 +2,18 @@
 
 import json
 import os
-import urllib.error
-import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import boto3
 from operations import (
     ArrivalQuery,
     FreshnessPolicy,
-    HttpNetworkError,
     HttpResponse,
-    HttpTimeoutError,
     MockHttpClient,
     Mode,
     SystemClock,
+    UrllibHttpClient,
     fetch_flight,
     fetch_train,
     normalize,
@@ -24,34 +21,6 @@ from operations import (
 
 _ssm = boto3.client("ssm")
 _events = boto3.client("events")
-
-
-class _UrllibHttpClient:
-    """Minimal HttpClient implementation using Python stdlib urllib."""
-
-    def get(
-        self,
-        url: str,
-        *,
-        headers: dict[str, str] | None = None,
-        params: dict[str, str] | None = None,
-        timeout_s: float = 3.0,
-    ) -> HttpResponse:
-        if params:
-            qs = "&".join(f"{k}={v}" for k, v in params.items())
-            url = f"{url}?{qs}"
-        req = urllib.request.Request(url, headers=headers or {}, method="GET")
-        try:
-            with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-                raw = resp.read().decode("utf-8")
-                return HttpResponse(status_code=resp.status, body=json.loads(raw) if raw else {}, headers=dict(resp.headers))
-        except urllib.error.HTTPError as exc:
-            raw = exc.read().decode("utf-8", errors="ignore")
-            return HttpResponse(status_code=exc.code, body=raw, headers=dict(exc.headers))
-        except TimeoutError as exc:
-            raise HttpTimeoutError(str(exc)) from exc
-        except Exception as exc:
-            raise HttpNetworkError(str(exc)) from exc
 
 
 def _get_param(name: str) -> str:
@@ -103,17 +72,22 @@ def lambda_handler(event: dict[str, Any], context: object) -> dict[str, Any]:
             ]
         )
     else:
-        client = _UrllibHttpClient()
+        client = UrllibHttpClient()
 
+    # Mock observations use the fixture identifiers and date, independent of live probe inputs.
+    service_date = mock_train["serviceDate"] if use_mock else str(
+        event.get("serviceDate", datetime.now(timezone(timedelta(hours=5, minutes=30))).date().isoformat())
+    )
+    train_number = mock_train["trainNumber"] if use_mock else str(event.get("trainNumber", "12919"))
+    flight_number = mock_flight["operatingService"] if use_mock else str(event.get("flightNumber", "6E246"))
     train_res = fetch_train(
         ArrivalQuery(
             wedding_id=wedding_id,
             arrival_id="T1",
             mode=Mode.TRAIN,
-            service_number=str(event.get("trainNumber", "12919")),
-            service_date=str(event.get("serviceDate", datetime.now(timezone.utc).strftime("%Y-%m-%d"))),
+            service_number=train_number,
+            service_date=service_date,
             destination="NDLS",
-            stop_sequence=1,
         ),
         client=client,
         api_key=train_key,
@@ -123,8 +97,8 @@ def lambda_handler(event: dict[str, Any], context: object) -> dict[str, Any]:
             wedding_id=wedding_id,
             arrival_id="F1",
             mode=Mode.FLIGHT,
-            service_number=str(event.get("flightNumber", "6E246")),
-            service_date=str(event.get("serviceDate", datetime.now(timezone.utc).strftime("%Y-%m-%d"))),
+            service_number=flight_number,
+            service_date=service_date,
             destination="DEL",
         ),
         client=client,
