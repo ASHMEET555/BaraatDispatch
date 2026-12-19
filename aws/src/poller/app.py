@@ -110,25 +110,27 @@ def lambda_handler(event: dict[str, Any], context: object) -> dict[str, Any]:
             wedding_id=wedding_id,
             arrival_id="T1",
             mode=Mode.TRAIN,
-            service_number="12301",
-            service_date="2026-12-19",
+            service_number=str(event.get("trainNumber", "12919")),
+            service_date=str(event.get("serviceDate", datetime.now(timezone.utc).strftime("%Y-%m-%d"))),
             destination="NDLS",
             stop_sequence=1,
         ),
         client=client,
-        headers={"x-api-key": train_key},
+        api_key=train_key,
     )
     flight_res = fetch_flight(
         ArrivalQuery(
             wedding_id=wedding_id,
             arrival_id="F1",
             mode=Mode.FLIGHT,
-            service_number="AI101",
-            service_date="2026-12-19",
+            service_number=str(event.get("flightNumber", "6E246")),
+            service_date=str(event.get("serviceDate", datetime.now(timezone.utc).strftime("%Y-%m-%d"))),
             destination="DEL",
         ),
         client=client,
-        headers={"x-api-key": flight_key},
+        api_key=flight_key,
+        free_tier_mode=True,
+        limit=1,
     )
 
     emitted = []
@@ -161,7 +163,7 @@ def lambda_handler(event: dict[str, Any], context: object) -> dict[str, Any]:
         "status": "ok",
         "useMock": use_mock,
         "trainOk": train_res.ok,
-        "trainFault": res.fault.message if (not train_res.ok and train_res.fault) else None,
+        "trainFault": train_res.fault.message if (not train_res.ok and train_res.fault) else None,
         "flightOk": flight_res.ok,
         "flightFault": flight_res.fault.message if (not flight_res.ok and flight_res.fault) else None,
         "emittedEvents": emitted,
