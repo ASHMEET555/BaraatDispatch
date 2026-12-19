@@ -1,16 +1,13 @@
 :root {
   --canvas: #faf9f5; --surface: #f4f3ee; --border: #e8e6dc;
   --ink: #0a0a0a; --charcoal: #141413; --muted: #5c5a55;
-  --cobalt: #2026d2; --clay: #d97757;
+  --cobalt: #2026d2; --clay: #ad492b; --green: #176647;
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--canvas); color: var(--ink); font: 1rem/1.5 system-ui, sans-serif; }
-main { max-width: 70rem; margin: auto; padding: 1.5rem clamp(1rem, 5vw, 4rem); }
-.masthead, .heading { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; }
-.masthead { padding-bottom: 1rem; border-bottom: 1px solid var(--border); }
-.masthead small { background: var(--surface); padding: .3rem .65rem; border-radius: .4rem; }
-.heading { margin: clamp(2rem, 7vw, 5rem) 0 1.75rem; }
-h1 { font: 500 clamp(2.5rem, 7vw, 5rem)/1.04 Georgia, serif; margin: .2rem 0; letter-spacing: -.04em; }
+.app-main { max-width: 70rem; margin: auto; padding: 1.5rem clamp(1rem, 5vw, 4rem); }
+.heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; margin: clamp(2rem, 7vw, 5rem) 0 1.75rem; }
+.app-main h1 { font: 500 clamp(2.5rem, 7vw, 5rem)/1.04 Georgia, serif; margin: .2rem 0; letter-spacing: -.04em; }
 p { color: var(--muted); }
 button { font: inherit; font-weight: 650; background: var(--cobalt); color: var(--canvas); border: 0; border-radius: .5rem; padding: .75rem 1rem; cursor: pointer; transition: background .18s; }
 button:hover { background: #181da8; }
@@ -30,3 +27,31 @@ h2 { font-size: .95rem; margin: 0; }
 .sim-controls select { font: inherit; padding: .55rem; background: var(--surface); border: 1px solid var(--border); border-radius: .4rem; }
 button.secondary { color: var(--ink); background: var(--surface); border: 1px solid var(--border); }
 button:disabled { opacity: .6; cursor: default; }
+
+.app-header { border-bottom: 1px solid var(--border); }
+.app-frame { max-width: 70rem; margin: auto; padding: 0 clamp(1rem, 5vw, 4rem); }
+.app-brand { display: flex; justify-content: space-between; align-items: center; padding: .9rem 0; gap: .8rem; }
+.app-brand a { color: var(--ink); font-size: 1.15rem; font-weight: 750; text-decoration: none; }
+.demo-label, .revision { border-radius: 999px; font-size: .8rem; font-weight: 700; padding: .35rem .7rem; }
+.demo-label { background: #f7e7dc; color: var(--clay); }
+.revision { background: #e9f3ed; color: var(--green); }
+.app-header nav { display: flex; flex-wrap: wrap; gap: 0 .6rem; }
+.app-header nav a { color: var(--muted); padding: .55rem .55rem .65rem; text-decoration: none; border-bottom: 3px solid transparent; font-weight: 650; }
+.app-header nav a:hover, .replay-link:hover { text-decoration: underline; }
+.app-header nav a[aria-current="page"] { border-bottom-color: var(--cobalt); color: var(--cobalt); }
+a:focus-visible, summary:focus-visible, select:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 3px; }
+.eyebrow { font-weight: 700; color: var(--clay); }
+.replay-link { color: var(--cobalt); font-weight: 650; }
+.demo-notice:not(:empty) { padding: .55rem .8rem; background: #e9f3ed; color: var(--green); border-radius: .4rem; margin-bottom: 1rem; }
+.run-board { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: 1rem; }
+.run-card { border: 1px solid var(--border); border-top: 3px solid var(--clay); padding: 1rem; border-radius: .7rem; background: var(--surface); }
+.run-card header { display: flex; align-items: center; justify-content: space-between; gap: .4rem; }
+.run-state { color: var(--cobalt); background: #e9eaff; border-radius: 999px; padding: .25rem .6rem; font-size: .8rem; font-weight: 700; }
+.run-state.success { background: #e9f3ed; color: var(--green); }
+.run-groups { list-style: none; padding: 0; }
+.run-groups li { display: grid; border-top: 1px solid var(--border); padding: .45rem 0; }
+.run-groups span { color: var(--muted); font-size: .86rem; }
+.locked-label { color: var(--clay); font-weight: 650; }
+.feed-section { margin: 2rem 0 1rem; }
+.feed-section > h2 { font-size: 1.25rem; }
+.feed-section form { margin-top: 1rem; }
