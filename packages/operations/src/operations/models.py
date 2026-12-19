@@ -17,19 +17,25 @@ class Mode(str, Enum):
 
 
 class ArrivalStatus(str, Enum):
+    SCHEDULED = "SCHEDULED"
     ON_TIME = "ON_TIME"
+    IN_FLIGHT = "IN_FLIGHT"
     DELAYED = "DELAYED"
     ARRIVED = "ARRIVED"
     CANCELLED = "CANCELLED"
     DIVERTED = "DIVERTED"
     RESCHEDULED = "RESCHEDULED"
     SKIPPED_STOP = "SKIPPED_STOP"
+    INCIDENT = "INCIDENT"
     UNKNOWN = "UNKNOWN"
 
 
 class FaultKind(str, Enum):
     INVALID_CREDENTIALS = "INVALID_CREDENTIALS"
+    FORBIDDEN = "FORBIDDEN"
+    CONFIG_OR_PLAN_RESTRICTED = "CONFIG_OR_PLAN_RESTRICTED"
     NO_RESULT = "NO_RESULT"
+    TRAIN_NOT_RUNNING = "TRAIN_NOT_RUNNING"
     RATE_LIMIT = "RATE_LIMIT"
     NETWORK_FAILURE = "NETWORK_FAILURE"
     TIMEOUT = "TIMEOUT"
@@ -62,6 +68,15 @@ class ReadinessState(str, Enum):
     READY_FOR_PICKUP = "READY_FOR_PICKUP"
     VEHICLE_AT_MEETING_POINT = "VEHICLE_AT_MEETING_POINT"
     PICKED_UP = "PICKED_UP"
+
+
+class IssueKind(str, Enum):
+    BREAKDOWN = "BREAKDOWN"
+    TRAFFIC_BLOCK = "TRAFFIC_BLOCK"
+    WRONG_GATE = "WRONG_GATE"
+    GUEST_DELAY = "GUEST_DELAY"
+    ASSISTANCE_NEEDED = "ASSISTANCE_NEEDED"
+    OTHER = "OTHER"
 
 
 class Clock(Protocol):
@@ -131,6 +146,7 @@ class TypedFault:
     status_code: int | None = None
     retryable: bool = False
     retry_after_seconds: int | None = None
+    rate_limit_headers: dict[str, str] = field(default_factory=dict)
     is_mock: bool = False
 
 
@@ -141,6 +157,9 @@ class FetchResult:
     fault: TypedFault | None = None
     deduplicated: bool = False
     skipped_completed: bool = False
+    rate_limit_headers: dict[str, str] = field(default_factory=dict)
+    top_level_keys: tuple[str, ...] = ()
+    schema_shape: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -257,9 +276,15 @@ class Run:
     boarded_group_ids: tuple[str, ...] = ()
     resolved_no_show_group_ids: tuple[str, ...] = ()
     issue_reported: str | None = None
+    issue_kind: IssueKind | None = None
+    issue_status: str | None = None  # PENDING_COORDINATOR_ACK | ACKNOWLEDGED | HANDED_OFF
+    issue_reported_at: datetime | None = None
     coordinator_ack_required: bool = False
     handoff_note: str | None = None
     onboard_groups_at_issue: tuple[str, ...] = ()
+    handed_off_group_ids: tuple[str, ...] = ()
+    handoff_target_run_id: str | None = None
+    handoff_target_cab_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -293,7 +318,12 @@ class DriverCommand:
     group_id: str | None = None
     meeting_point: str | None = None
     issue_reason: str | None = None
+    issue_kind: IssueKind | str | None = None
     handoff_note: str | None = None
+    reported_at: datetime | None = None
+    target_run_id: str | None = None
+    target_cab_id: str | None = None
+    removed_group_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -315,6 +345,7 @@ class TransitionRejection:
     message: str = ""
     retryable: bool = False
     current_revision: int | None = None
+    unresolved_group_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -332,6 +363,13 @@ class DriverProjection:
     next_legal_action: str | None
     last_sync_at: datetime | None
     coordinator_ack_required: bool = False
+    issue_kind: str | None = None
+    issue_status: str | None = None
+    issue_reported: str | None = None
+    handoff_note: str | None = None
+    handoff_target_run_id: str | None = None
+    handoff_target_cab_id: str | None = None
+    issue_reported_at: datetime | None = None
     is_mock: bool = False
 
 

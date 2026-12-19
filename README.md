@@ -1,20 +1,34 @@
 # BaraatDispatch
 
-BaraatDispatch is an intelligent wedding logistics and real-time guest transportation orchestration platform for Indian winter weddings. This repository contains the Phase 0 scaffold.
+BaraatDispatch helps coordinators repair wedding pickup schedules when train delays, flight disruptions or vehicle outages affect guests. The local coordinator can replay changes against the synthetic wedding 101 fixture.
 
-## Planned features
+## Run the local coordinator
 
-- Repair pickup schedules when train and flight arrivals change.
-- Use Warm Wait to keep guests indoors until their driver confirms arrival.
-- Minimize changes to confirmed pickups during replanning.
-- Protect active journeys from conflicting driver and planner actions.
-- Explain assignment changes and infeasible pickups to coordinators.
+Use Python 3 and Node.js 20.19+ or 22.12+. From the repository root:
 
-## Approved stack
+```sh
+npm ci --prefix web
+npm --prefix web run dev
+```
 
-- Web — React, TypeScript, Vite, Tailwind CSS, shadcn/ui, Motion and TanStack Query.
-- Dispatch and operations — Python, OR-Tools CP-SAT for dispatch, pytest and Playwright for browser tests.
-- Cloud — AWS SAM, Amplify, Cognito, API Gateway, Lambda, DynamoDB and Streams, EventBridge, and CloudWatch.
+Open the local URL Vite prints. Choose **45-minute delay** and run the simulation. Mehta moves from Cab 01 to Cab 02, and the three other pickups stay put. Choose **Race: driver starts first** to see Cab 02 lock and the planner retry on Cab 03. Reset restores the original schedule.
+
+```sh
+python -m pip install pytest
+python -m pytest -q packages/dispatch
+python packages/dispatch/simulator.py driver-first
+npm --prefix web run build
+```
+
+## How dispatch repair works
+
+The Python planner filters explicit departures by readiness, wait limits, seats, luggage, accessibility and route compatibility. It freezes locked rosters, initially holds unaffected assignments, and expands the search when needed. It ranks plans by unserved priority groups, total unserved groups, changes to existing pickups, priority wait, total wait and staffed runs, in that order.
+
+The React and Vite coordinator shows the resulting timeline diff and escalation details. The local simulator checks the board revision before each write, so a departure and repair based on the same revision cannot both commit. The dispatch suite covers both write orders and checks 50 seeded fixtures against independent exhaustive enumeration.
+
+The simulator is development-only. It uses an in-memory store and a bounded exact search over fixture departures. The AWS planner still uses a fixture proposal stub for commits, and the coordinator currently starts with the demo transport. Live integration status is tracked in the [team handoffs](context/).
+
+See the [submission write-up and evidence review](docs/dispatch/a9-write-up.md) for decisions, credits and release checks.
 
 ## Owners and structure
 

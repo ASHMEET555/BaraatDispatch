@@ -193,13 +193,13 @@ def test_query_deduplicator_caches_shared_service():
 
 
 def test_repeated_station_names_and_stop_polling_completed():
-    clock = FrozenClock(datetime(2026, 12, 19, 4, 45, tzinfo=IST))
+    clock = FrozenClock(datetime(2026, 12, 19, 5, 15, tzinfo=IST))
     repeated_payload = {
         "source": "MOCK_TRAIN_API",
         "isMock": True,
         "trainNumber": "12301",
         "originServiceDate": "2026-12-18",
-        "observedAt": "2026-12-19T04:45:00+05:30",
+        "observedAt": "2026-12-19T05:15:00+05:30",
         "stops": [
             {
                 "stationCode": "NDLS",

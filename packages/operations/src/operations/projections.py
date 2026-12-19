@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime
-from typing import Any
+from typing import Any, Iterable
 
 from .models import (
     ActorContext,
@@ -120,6 +121,13 @@ def project(
             next_legal_action=next_action,
             last_sync_at=snapshot.last_sync_at,
             coordinator_ack_required=run.coordinator_ack_required,
+            issue_kind=run.issue_kind.value if run.issue_kind else None,
+            issue_status=run.issue_status,
+            issue_reported=run.issue_reported,
+            handoff_note=run.handoff_note,
+            handoff_target_run_id=run.handoff_target_run_id,
+            handoff_target_cab_id=run.handoff_target_cab_id,
+            issue_reported_at=run.issue_reported_at,
             is_mock=snapshot.is_mock,
         )
 
@@ -181,12 +189,20 @@ def project(
     raise PermissionError(f"Unsupported projection role: {actor.role}")
 
 
-def message(committed_diff: dict[str, Any], recipient: ActorContext) -> RecipientMessage:
-    """Build a recipient-scoped inbox message and suppress stale/reassigned instructions."""
+def message(committed_diff: dict[str, Any], recipient: ActorContext) -> RecipientMessage | None:
+    """Build a recipient-scoped inbox message; never emit for uncommitted/rejected plans."""
+    if committed_diff.get("committed") is False:
+        return None
+
     revision = int(committed_diff.get("revision", 0))
     change_kind = str(committed_diff.get("changeKind", "UPDATE"))
     wedding_id = str(committed_diff.get("weddingId", recipient.wedding_id))
     reassigned_from = committed_diff.get("supersededForRecipientIds", ())
+    recipient_scope = (
+        recipient.group_id
+        if (recipient.role == "GUEST" and recipient.group_id)
+        else recipient.actor_id
+    )
 
     suppressed = (
         recipient.actor_id in reassigned_from
@@ -216,8 +232,8 @@ def message(committed_diff: dict[str, Any], recipient: ActorContext) -> Recipien
         }
 
     return RecipientMessage(
-        logical_message_id=f"{wedding_id}:rev{revision}:{recipient.actor_id}:{change_kind}",
-        recipient_id=recipient.actor_id,
+        logical_message_id=f"{wedding_id}:rev{revision}:{recipient_scope}:{change_kind}",
+        recipient_id=recipient_scope,
         role=recipient.role,
         revision=revision,
         change_kind=change_kind,
@@ -225,3 +241,81 @@ def message(committed_diff: dict[str, Any], recipient: ActorContext) -> Recipien
         payload=safe_payload,
         suppressed=suppressed,
     )
+
+
+_REASSIGNMENT_KINDS = {"REASSIGNED", "DRIVER_REASSIGNED", "GATE_UPDATED", "CANCELLED"}
+
+
+def merge_inbox_entries(
+    existing: Iterable[RecipientMessage | None],
+    incoming: Iterable[RecipientMessage | None],
+    *,
+    cursor: str | None = None,
+    limit: int = 20,
+) -> dict[str, Any]:
+    """Deduplicate, suppress older/reassigned entries, and paginate recipient inbox."""
+    by_id: dict[str, RecipientMessage] = {}
+    max_rev_by_recipient: dict[str, int] = {}
+
+    for entry in existing:
+        if entry is None:
+            continue
+        by_id[entry.logical_message_id] = entry
+        prev_max = max_rev_by_recipient.get(entry.recipient_id, -1)
+        if entry.revision > prev_max:
+            max_rev_by_recipient[entry.recipient_id] = entry.revision
+
+    for entry in incoming:
+        if entry is None:
+            continue
+        if entry.logical_message_id in by_id:
+            # Duplicate stream delivery collapses to one entry
+            continue
+        curr_max = max_rev_by_recipient.get(entry.recipient_id, -1)
+        if entry.revision < curr_max:
+            # Delayed older revision never overwrites or resurfaces above newer state
+            continue
+        by_id[entry.logical_message_id] = entry
+        max_rev_by_recipient[entry.recipient_id] = entry.revision
+
+    # Suppress earlier approach instructions if a newer reassignment/cancellation exists
+    latest_reassign_rev: dict[str, int] = {}
+    for entry in by_id.values():
+        if entry.change_kind.upper() in _REASSIGNMENT_KINDS:
+            prev = latest_reassign_rev.get(entry.recipient_id, -1)
+            if entry.revision > prev:
+                latest_reassign_rev[entry.recipient_id] = entry.revision
+
+    final_items: list[RecipientMessage] = []
+    for entry in by_id.values():
+        reassign_rev = latest_reassign_rev.get(entry.recipient_id, -1)
+        if entry.role == "GUEST" and entry.revision < reassign_rev:
+            scrubbed = {
+                **entry.payload,
+                "meetingPoint": None,
+                "vehicleLabel": None,
+                "registration": None,
+                "approachInstruction": False,
+            }
+            final_items.append(replace(entry, suppressed=True, payload=scrubbed))
+        else:
+            final_items.append(entry)
+
+    final_items.sort(key=lambda e: (-e.revision, e.logical_message_id))
+
+    offset = 0
+    if cursor is not None:
+        try:
+            offset = max(0, int(cursor))
+        except ValueError:
+            offset = 0
+
+    page_size = max(1, limit)
+    page = final_items[offset : offset + page_size]
+    next_cursor = str(offset + page_size) if (offset + page_size) < len(final_items) else None
+    latest_revision = max((e.revision for e in final_items), default=0)
+    return {
+        "items": page,
+        "nextCursor": next_cursor,
+        "revision": latest_revision,
+    }

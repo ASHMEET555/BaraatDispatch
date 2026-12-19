@@ -1,27 +1,23 @@
-# Handoff
+# Handoff — Raghav (`IrrelevantGuy69`)
 
-## 2026-12-18 19:12 IST — Raghav (R1, R2, R3 on `dev/raghav`)
+## 2026-12-18 21:38 IST — Work Package R6 + Pre-Integration Audit (`dev/raghav` over `db9daa6`)
 
-### Ready to wire for Ashmeet (`A`)
-- Inspected `origin/dev/ashmeet` (`9f17cf0`, A1) read-only:
-  - `web/src/people/index.ts` exports `DriverPage`, `GuestPage`, and `ArrivalHealth` with **zero required props** (`ComponentType<{}>`), matching `Slots` in `web/src/shell.tsx`:
-    ```ts
-    import { DriverPage, GuestPage, ArrivalHealth } from "./people";
-    ```
-  - `web/src/people/mockApi.ts` uses the exact synthetic IDs from `contracts/v1/wedding-101.json` (`101`, `Sharma` `G1`, `Mehta` `G2`, `Kapoor` `G3`, `Gill` `G4`, `Cab 01`–`Cab 03`, `R1`–`R3`, `D1`–`D3`, `T1`, `T2`, `F1`, `F2`).
-  - Both `DriverPage` and `GuestPage` support EN/HI toggle, Warm Wait progression, per-group pooled boarding, `Roster Locked` state, `409` conflict recovery, and `MOCK / SIMULATED` badges.
-  - Note: Once merged with `web/package.json`, please run `npm ci && npm run build` in `web/` to verify strict `tsc --noEmit` across `src/people/`.
+### Ready for Ashmeet (`ASHMEET555` / `web/src/main.tsx`, `web/src/shell.tsx`, `contracts/v1/`)
+- **Drop-in `Slots` Integration Ready (`web/src/people/index.ts`):** `DriverPage`, `GuestPage` (accepts optional `coordinatorContact` prop for `401`/`403` fallback alongside normal screen), and `ArrivalHealth` accept optional props only, verified overflow-free down to `360x640`, `>= 44px` touch targets, full keyboard nav, `role="alert"`/`role="status"` live announcements, and `113/113` EN/HI copy parity.
+- **React `<StrictMode>` & Production Transport Hygiene Verified:**
+  - In-memory `tokenRef` preserves extracted invitation tokens across `<StrictMode>` double-mounts after `window.history.replaceState` strips `?token=`.
+  - Lazy `MockPeopleApi.ensureBrowserBridge()` guarantees `window.__baraatMock` and mock `localStorage` listeners **never** attach when mounted with `createHttpPeopleClient(...)`.
+  - `HttpPeopleApiClient` enforces `cache: "no-store"`, `credentials: "omit"`, `referrerPolicy: "no-referrer"`, parses `Retry-After` headers on `429`/`503`, preserves last trusted roster/view during transient errors, and renders explicit `LIVE` vs `MOCK / SIMULATED` badges.
+- **Note on `origin/main:web/src/main.tsx`:** Still mounts `demoSlots` placeholders; once `web/src/main.tsx` wires `{ DriverPage, GuestPage, ArrivalHealth }`, `tests/browser/tests/t16-three-session-sync.spec.ts` runs against remote `BASE_URL` cleanly with zero mock assumptions.
 
-### Ready to wire for C-Type (`C`)
-- **Python (`packages/operations/`):** Pure Python (`baraat-operations`, zero AWS SDK dependencies) exporting `fetch_train`, `fetch_flight`, `normalize`, `transition`, `project`, `message`, `PollingTracker`, `CircuitBreaker`, `QueryDeduplicator`, and `RetryPolicy`.
-- **People HTTP Client (`web/src/people/client.ts`):** `createHttpPeopleClient(baseUrl)` implements `PeopleTransport` against:
-  - `POST /v1/sessions/exchange` (`{ invitationToken }` → `ScopedSession`)
-  - `GET /v1/me/pickup` → `DriverView | GuestView`
-  - `POST /v1/me/runs/{id}/actions` (`Idempotency-Key` header + `runVersion`, `expectedRevision`)
-  - `POST /v1/me/readiness` (`Idempotency-Key` header + `status: "READY" | "NEEDS_ASSISTANCE"`, `expectedRevision`)
-  - `GET /v1/me/inbox?cursor=...` → `InboxResponse`
-- Invitation tokens are extracted from `?token=` / `#token=` and stripped immediately via `window.history.replaceState` (`cache: "no-store"`, `referrerPolicy: "no-referrer"`).
-- **Contract delta noted from `origin/main` (`b744e8d`, C2 `aws/src/api/app.py`):**
-  - `POST /v1/sessions/exchange`: C2 reads `{ "token": "..." }` and returns `{ sessionToken, role: "driver" | "guest", actorId, weddingId, expiresAt }`, whereas `web/src/people/client.ts` currently sends `{ "invitationToken": "..." }` and expects `{ token, role: "DRIVER" | "GUEST", ... }`.
-  - `GET /v1/me/pickup` & `GET /v1/me/inbox`: C2 currently returns raw DynamoDB items (`{ role, actorId, weddingId, revision, runs }` / `{ actorId, messages }`); will align when C4 wraps `operations.project()` / `operations.message()` and `contracts/v1/` OpenAPI is published.
-
+### Ready for `goel-raghav` (`Raghav-Code-dt` / Amplify Staging + AWS `/v1` Integration)
+- **T16 Three-Session Sync Command:**
+  ```powershell
+  $env:BASE_URL = "https://<staging-amplify-url>"
+  # Optional scoped tokens: $env:COORDINATOR_TOKEN, $env:DRIVER_TOKEN, $env:GUEST_TOKEN
+  npm --prefix tests/browser test
+  ```
+- **Backend & Provider Checklist Completed (`docs/product/providers.md`):**
+  - Confirmed `live.updated` stays real UTC (`_parse_dt`) while `arrival.*` normalizes to `arrival.timezone`, strict URL encoding (`quote(..., safe="")`), all 6+1 RailRadar exceptions (`partial_source` / `partial_destination` -> `CANCELLED`), and optional `weather_uncertainty_min` window widening in `normalize()`.
+  - `pytest` (`packages/operations`): `37 passed, 0 failed`; local Playwright suite (`tests/browser`): `23 passed, 0 failed` on headless `msedge`; deployed staging `T16` remains `PENDING_STAGING_DEPLOY`.
+- **Demo Clips Command (`tests/browser/package.json`):** `npm --prefix tests/browser run capture:demo` outputs the 3 `.webm` clips into gitignored `tests/browser/artifacts/demo-clips/`.
