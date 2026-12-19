@@ -11,3 +11,5 @@
 - Shell integration: REVIEW on a/people-shell-integration (base dev/ashmeet ba0f7ea, people source 08033c8). The app mounts all three people components and shares the mock pickup state across tabs. Web build, 106 dispatch tests, 37 operations tests, 23 people browser tests, and the integrated shell smoke passed locally.
 
 - PR #19 review: Removed the coordinator control that implied a completed transfer. Reported issues remain pending, with locked rosters and guest assignments preserved.
+
+- Local live arrivals integration: REVIEW on a/live-arrivals-preview. One response per provider succeeded; both cached observations rendered in Edge. Browser reloads spend no provider quota. AWS and the simulated wedding transport are unchanged.

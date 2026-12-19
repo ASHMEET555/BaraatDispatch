@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vite'
 
@@ -8,20 +9,41 @@ const allowed = new Set([
   'driver-first', 'planner-first', 'duplicate',
 ])
 
+
+const snapshotPath = new URL('../.env.arrivals.json', import.meta.url)
+
+function isLocalRequest(req) {
+  const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)
+  const host = /^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(req.headers.host ?? '')
+  return local && host && !req.headers.origin && req.headers['sec-fetch-site'] !== 'cross-site'
+}
+
 export default defineConfig({
   plugins: [{
     name: 'local-dispatch-fixture',
     apply: 'serve',
     configureServer(server) {
+      server.middlewares.use('/__arrival_snapshot', async (req, res) => {
+        const send = (status, body) => {
+          res.writeHead(status, {'Content-Type': 'application/json', 'Cache-Control': 'no-store'})
+          res.end(body)
+        }
+        if (!isLocalRequest(req)) return send(403, '{}')
+        if (req.method !== 'GET' || req.url !== '/') return send(400, '{}')
+        try {
+          // The HTTP path reads only the sanitized cache and cannot trigger network calls.
+          return send(200, await readFile(snapshotPath, 'utf8'))
+        } catch (error) {
+          return send(error.code === 'ENOENT' ? 404 : 503, '{}')
+        }
+      })
       let busy = false
       server.middlewares.use('/__dispatch_fixture', (req, res) => {
         const send = (status, body) => {
           res.writeHead(status, {'Content-Type': 'application/json', 'Cache-Control': 'no-store'})
           res.end(body)
         }
-        const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)
-        const host = /^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(req.headers.host ?? '')
-        if (!local || !host || req.headers.origin || req.headers['sec-fetch-site'] === 'cross-site') {
+        if (!isLocalRequest(req)) {
           return send(403, '{"error":"Local simulator only"}')
         }
         const scenario = req.url?.slice(1)

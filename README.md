@@ -48,3 +48,13 @@ Each owner maintains their own directory under `context/`. See the [execution pl
 2. Read [AGENTS.md](AGENTS.md), the plan and the team status files.
 3. Fetch `origin`, then create a task branch from your owner's development branch using the plan's naming convention. Use a separate worktree for each agent.
 4. Track progress and handoffs in your context directory and integrate through pull requests.
+
+### Local live arrivals
+
+Set `TRAIN_API_KEY` and `FLIGHT_API_KEY` in the ignored repository-root `.env` to enable a manual provider capture. Run the following only when you want to spend one request per provider.
+
+```sh
+python web/server/capture-arrivals.py
+```
+
+The capture uses the existing RailRadar and Aviationstack adapters. Open **Arrivals** in the dev server to see the saved results and capture time. Refreshing the page reads the saved snapshot. Wedding 101 simulations are still shown in a separate section and use their own fixture data.

@@ -55,3 +55,8 @@ a:focus-visible, summary:focus-visible, select:focus-visible { outline: 2px soli
 .feed-section { margin: 2rem 0 1rem; }
 .feed-section > h2 { font-size: 1.25rem; }
 .feed-section form { margin-top: 1rem; }
+
+.arrival-times { display: grid; grid-template-columns: max-content 1fr; gap: .35rem .75rem; }
+.arrival-times dt { font-weight: 650; }
+.arrival-times dd { margin: 0; color: var(--muted); }
+.run-card h3 { margin: 0; font-size: 1rem; }
