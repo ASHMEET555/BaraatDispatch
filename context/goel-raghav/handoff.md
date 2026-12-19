@@ -1,13 +1,15 @@
 # Handoff — goel-raghav (`Raghav-Code-dt`)
 
-## C5 DynamoDB Streams, Recipient Deduplication, Tracing & Race Barrier (2026-12-18 20:03 IST)
+## C8–C10 Final Integration, Secrets Injection & Release Readiness (2026-12-19 14:07 IST)
 
-- **Branch / Base SHA:** `dev/goel-raghav` (base `d9b2b84`)
+- **Branch / Base SHA:** `dev/goel-raghav` (`25ae67c`, merged `origin/main` `4a4621a`)
+- **PR #11:** https://github.com/ASHMEET555/BaraatDispatch/pull/11 (CI `cloud-tests` & `changed-paths-advisory` passing)
 - **Region / Stack:** `ap-southeast-2` / `baraat-dispatch-staging` (`UPDATE_COMPLETE`)
-- **New Resources:**
-  - `NotificationFunction` (`baraat-dispatch-notifier-staging`) subscribed to `DispatchTable` Streams (`OUTBOX#` INSERT filter, `ReportBatchItemFailures`, 3 retries)
-  - `NotificationDlq` (`baraat-dispatch-notifier-dlq-staging`)
-- **Verified Live:**
-  - `POST /v1/weddings/101/events` (`rev=2`) → DynamoDB Stream → `NotificationFunction` → `GET /v1/me/inbox` (`G2` received 1 `REASSIGNMENT` message for `rev=2`).
-  - `POST /v1/weddings/101/simulations`: `pause_planner` (auto-expires ≤30s), `resume_planner`, `reset` (`sessionGeneration` incremented). Non-demo weddings return `403 DEMO_ONLY_FORBIDDEN`.
-  - `WED#101` re-seeded cleanly to `revision: 1`.
+- **Amplify Hosting (Public App):** `https://staging.d3fh0i41stzxlu.amplifyapp.com` (`200 OK`)
+- **API Base URL:** `https://388ib06ez5.execute-api.ap-southeast-2.amazonaws.com/staging`
+- **Teammate Integration Confirmed on AWS:**
+  - `baraat-dispatch-packages-staging:2` attached to `baraat-dispatch-planner-staging` and `baraat-dispatch-poller-staging` (bundles `packages/dispatch` `A1`–`A9` and `packages/operations` `R1`–`R6`).
+  - Amplify Hosting serves the latest `web/` build (`web/src/shell.tsx`, `web/src/people/`, `web/src/cloud/`).
+  - RailRadar & Aviationstack keys injected into SSM Parameter Store `SecureString` (Version 2).
+  - `$10/mo` AWS Budget alert (`MonthlyCostBudget`) active for `goelraghav646@gmail.com`.
+  - All 3 CloudWatch alarms `OK`; `NotificationDlq` = `0`; `WED#101` seeded at `revision: 1`.

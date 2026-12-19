@@ -1,11 +1,14 @@
 """Unit tests for C5 DynamoDB Streams consumer (recipient deduplication, obsolete revision, partial batch)."""
 
+import os
 import sys
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock
 
 from botocore.exceptions import ClientError
+
+os.environ.setdefault("AWS_DEFAULT_REGION", "ap-southeast-2")
 
 NOTIFIER_DIR = Path(__file__).resolve().parents[1] / "src" / "notifier"
 sys.path.insert(0, str(NOTIFIER_DIR))
