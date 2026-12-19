@@ -81,3 +81,9 @@ npm --prefix web run dev -- --host 127.0.0.1 --port 5186 --strictPort
 # In a second terminal
 node web/tests/shell-smoke.mjs
 ```
+
+## Local provider feed integration
+
+The Arrivals dashboard displays sanitized RailRadar and Aviationstack snapshots read from an ignored local cache. The one-shot Python capture uses the existing operations probes, with one attempt per provider and one Aviationstack discovery result. The dev endpoint never calls providers. A fresh capture is an explicit CLI action.
+
+Verified one live response per provider: RailRadar 12919 DELAYED, Aviationstack IX2226 SCHEDULED. Reloading Arrivals repainted both cards without browser requests leaving loopback. The dev server denied direct .env access, cross-origin snapshot reads, and writes to the snapshot endpoint. The wedding 101 views still use their original fixtures.

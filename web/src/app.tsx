@@ -1,4 +1,5 @@
-import { ArrivalHealth, DriverPage, GuestPage, defaultMockPeopleClient } from './people'
+import { DriverPage, GuestPage, defaultMockPeopleClient } from './people'
+import { ArrivalsPage } from './arrivals-page'
 import { DemoBoard } from './demo-board'
 import { PlannerPreview } from './shell'
 import fixture from '../../contracts/v1/wedding-101.json'
@@ -21,10 +22,7 @@ export function App() {
       case '/': return <DemoBoard transport={transport} />
       case '/driver': return <DriverPage transport={transport} />
       case '/guest': return <GuestPage transport={transport} />
-      case '/health': return <main className="app-main"><h1>Arrival feeds</h1>
-        <p>Simulated train and flight status for wedding 101.</p>
-        <ArrivalHealth transport={transport} />
-      </main>
+      case '/health': return <ArrivalsPage transport={transport} />
       case '/simulator': return <PlannerPreview board={fixture} />
       default: return <main className="app-main"><h1>Page not found</h1><a href="/">Back to coordinator</a></main>
     }
