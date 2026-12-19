@@ -68,8 +68,8 @@ See [A9 verification](evidence/a9-verification.md), [decision evidence scope](de
 ## People shell integration
 
 - Scope: Ashmeet owns app registration, coordinator controls, local preview and shell theme. Raghav's latest pushed work at 08033c8 was already in dev/ashmeet. No branch merge or changes under web/src/people, AWS, cloud or operations were required.
-- The coordinator, DriverPage, GuestPage and ArrivalHealth share Raghav's local people transport. The browser profile shares demo revisions across tabs. Coordinator actions use the existing fixture delay, issue handoff and feed scenarios. Real Python solver replays and decision evidence are available at /simulator and leave shared demo state unchanged.
-- Verification: Production build, 106 dispatch tests, 37 operations tests, 23 people browser tests and the integrated shell smoke passed. The shell smoke checks all routes at 390 px, token scrubbing, guest scope, delay and arrival convergence, exactly one guest pickup instruction, issue handoff, flight rate limit, planner isolation, and blocking a delay after the roster locks.
+- The coordinator, DriverPage, GuestPage and ArrivalHealth share Raghav's local people transport. The browser profile shares demo revisions across tabs. Coordinator actions use the existing fixture delay and feed scenarios. Driver issues surface as pending review. The app preserves the roster and guest assignment until a real transfer is supported. Real Python solver replays and decision evidence are available at /simulator and leave shared demo state unchanged.
+- Verification: Production build, 106 dispatch tests, 37 operations tests, 23 people browser tests and the integrated shell smoke passed. The shell smoke checks all routes at 390 px, token scrubbing, guest scope, delay and arrival convergence, exactly one guest pickup instruction, pending issue without roster transfer, flight rate limit, planner isolation, and blocking a delay after the roster locks.
 - Staging remains the next shared checkpoint. Agree on the v1 wire and attach the real cloud adapters separately.
 
 Reproduce the app and browser smoke from the repository root.

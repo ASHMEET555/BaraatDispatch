@@ -45,9 +45,18 @@ try {
   await driver.getByRole('button', { name: 'Report issue' }).click()
   await driver.getByLabel('Issue category').selectOption('TRAFFIC_BLOCK')
   await driver.getByRole('button', { name: 'Submit issue & handoff note' }).click()
-  await coordinator.getByRole('button', { name: 'Record demo handoff to Cab 02' }).click()
-  await expect(driver.getByText('Handoff recorded by coordinator')).toBeVisible({ timeout: 10000 })
-  await expect(coordinator.getByRole('article', { name: 'Cab 01' })).toContainText('Roster locked')
+  // Reporting an issue must never imply that the current roster was transferred.
+  const originalCab = coordinator.getByRole('article', { name: 'Cab 01' })
+  const reliefCab = coordinator.getByRole('article', { name: 'Cab 02' })
+  await expect(originalCab).toContainText('Coordinator review pending. Pickup assignments remain unchanged.')
+  await expect(originalCab).toContainText('Roster locked')
+  await expect(originalCab).toContainText('Sharma')
+  await expect(reliefCab).not.toContainText('Sharma')
+  const guestCard = guest.getByRole('article', { name: 'Private Family Pickup' })
+  await expect(guestCard).toContainText('rev 5', { timeout: 10000 })
+  await expect(guestCard).toContainText('DL-01-BD-0101')
+  await expect(coordinator.getByRole('button', { name: /handoff/i })).toHaveCount(0)
+  await expect(driver.getByText('Handoff recorded by coordinator')).toHaveCount(0)
 
   await coordinator.getByLabel('Feed fixture').selectOption('fault_rate_limit_429')
   await coordinator.getByRole('button', { name: 'Reset demo with feed fixture' }).click()
@@ -78,7 +87,7 @@ try {
     await expect(page.getByRole('navigation', { name: 'Demo views' })).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
   }
-  console.log('Passed: three-tab pickup, scoped guest, handoff, feed fault, isolated replay, and mobile layout.')
+  console.log('Passed: three-tab pickup, scoped guest, pending issue, feed fault, isolated replay, and mobile layout.')
 } finally {
   await browser.close()
 }

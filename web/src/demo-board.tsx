@@ -64,20 +64,6 @@ export function DemoBoard({transport}: {transport: MockPeopleApi}) {
     setNotice('Local demo reset. Open views will refresh from the shared fixture.')
   }
 
-  function recordHandoff(runId: string) {
-    const latest = transport.getCoordinatorSnapshot()
-    const active = latest.runs.find(run => run.runId === runId)
-    const relief = latest.runs.find(run => run.runId === 'R2')
-    if (!active?.coordinatorAckRequired || runId !== 'R1' || !relief || !canChangeRoster(relief)) {
-      setSnapshot(latest)
-      setNotice('The issue no longer has an available demo handoff to Cab 02.')
-      return
-    }
-    transport.simulateCoordinatorAckAndHandoff(active.runId, relief.runId, relief.cabId, 'Coordinator recorded the fixture handoff.')
-    setSnapshot(transport.getCoordinatorSnapshot())
-    setNotice('Recorded the demo handoff for Cab 01.')
-  }
-
   return <main className="app-main">
     <div className="heading">
       <div>
@@ -111,11 +97,11 @@ export function DemoBoard({transport}: {transport: MockPeopleApi}) {
             <span>{group.meetingPoint} · {readable(group.readinessState)}</span>
           </li>)}
         </ul>
-        {run.coordinatorAckRequired && <p className="locked-label">Issue: {run.issueKind ? readable(run.issueKind) : 'reported'}</p>}
-        {run.runId === 'R1' && run.coordinatorAckRequired &&
-          canChangeRoster(snapshot.runs.find(candidate => candidate.runId === 'R2')) &&
-          <button className="secondary" type="button" onClick={() => recordHandoff(run.runId)}>Record demo handoff to Cab 02</button>}
-        {run.handoffNote && <p>{run.handoffNote}</p>}
+        {run.coordinatorAckRequired && <>
+          <p className="locked-label">Issue: {run.issueKind ? readable(run.issueKind) : 'reported'}</p>
+          <p>Coordinator review pending. Pickup assignments remain unchanged.</p>
+          {run.handoffNote && <p>Driver note: {run.handoffNote}</p>}
+        </>}
       </article>)}
     </section>
 
