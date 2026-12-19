@@ -1,19 +1,19 @@
 # Status
 
 - Owner: goel-raghav (`Raghav-Code-dt`)
-- Current task ID: C8
+- Current task ID: C9 / C10
 - Status: VERIFIED
-- Updated IST / branch / base SHA / tested SHA / contract version: 2026-12-19 13:58 IST / dev/goel-raghav / 4a4621a / working tree / v1
+- Updated IST / branch / base SHA / tested SHA / contract version: 2026-12-19 14:07 IST / dev/goel-raghav / 25ae67c / working tree / v1
 - Completed work and observable behavior:
-  - Fixed GitHub Actions `cloud-tests` `NoRegionError` by setting `AWS_DEFAULT_REGION: ap-southeast-2` in `.github/workflows/ci-cloud.yml` and `aws/tests/test_c5_streams_and_barrier.py`.
-  - Enabled `$10/month` AWS Budgets alert (`MonthlyCostBudget`) for `goelraghav646@gmail.com` in `aws/samconfig.toml`.
-  - Merged `origin/main` (`4a4621a`, including `A4`–`A9` and `R4`–`R6`), re-synced `SharedPackagesLayer`, redeployed SAM stack `baraat-dispatch-staging` (`UPDATE_COMPLETE`), and redeployed Amplify Hosting (`https://staging.d3fh0i41stzxlu.amplifyapp.com`, `200 OK`).
+  - Injected RailRadar and Aviationstack API keys into SSM Parameter Store (`SecureString` Version 2 at `/baraat-dispatch/staging/train-api-key` and `/baraat-dispatch/staging/flight-api-key`, zero secrets in repo).
+  - Verified `baraat-dispatch-planner-staging` and `baraat-dispatch-poller-staging` both run `baraat-dispatch-packages-staging:2` containing `packages/dispatch` (`allocation`, `acceptance`, `evidence`, `simulator`, `preview`) and `packages/operations` (`providers`, `polling`, `http_client`, `live_probe`, `normalize`, `projections`, `transitions`, `models`).
+  - Verified Amplify Hosting (`https://staging.d3fh0i41stzxlu.amplifyapp.com` → `200 OK`) serves the latest `web/` build (`origin/main` `4a4621a`) and `GET /v1/health` returns `ok` (`tableStatus: ACTIVE`).
 - Files changed / commands run / pass-fail counts / evidence path:
-  - Changed: `.github/workflows/ci-cloud.yml`, `aws/tests/test_c5_streams_and_barrier.py`, `aws/samconfig.toml`, `context/goel-raghav/status.md`
-  - Commands: `unittest` (9/9 passed in 0.035s), `sam build --use-container` + `sam deploy` (pass), `npm run build` in `web/` (pass), `deploy_amplify.py` (`200 OK`)
+  - Changed: `context/goel-raghav/{status.md,handoff.md}`
+  - Commands: `aws ssm put-parameter` (2/2 Version 2), `aws lambda get-function-configuration` (layer `:2` confirmed), `GET /v1/health` (`200`), Amplify (`200`), PR #11 CI (`cloud-tests` & `changed-paths-advisory` passing)
   - Evidence: `context/goel-raghav/handoff.md` & `context/goel-raghav/evidence/c6-results.json`
 - Environment (fixture, local, AWS staging or live provider): AWS staging + Amplify Hosting (`ap-southeast-2`)
-- Pending work: Optional live RailRadar/Aviationstack SSM key injection + `C9`/`C10` final release check.
-- Dependencies or decisions / owner / fallback: Live keys pending from user/Raghav (`MOCK_*_UNSET` active as safe fallback).
+- Pending work: Ready for PR #11 merge and team submission (`A10`). Post-judging teardown documented in `docs/cloud/deployment-runbook.md`.
+- Dependencies or decisions / owner / fallback: None.
 - Blockers: None
-- Next action / integration check / known limits: Verify PR #11 CI checks pass green, then inject live keys if provided.
+- Next action / integration check / known limits: Merge PR #11 into `main` when ready.

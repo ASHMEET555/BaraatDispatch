@@ -1,12 +1,15 @@
 # Handoff — goel-raghav (`Raghav-Code-dt`)
 
-## C7 Runbook, Schedule Stability & Clean Reset Verification (2026-12-18 20:42 IST)
+## C8–C10 Final Integration, Secrets Injection & Release Readiness (2026-12-19 14:07 IST)
 
-- **Branch / Base SHA:** `dev/goel-raghav` (base `8d28a21`)
+- **Branch / Base SHA:** `dev/goel-raghav` (`25ae67c`, merged `origin/main` `4a4621a`)
+- **PR #11:** https://github.com/ASHMEET555/BaraatDispatch/pull/11 (CI `cloud-tests` & `changed-paths-advisory` passing)
 - **Region / Stack:** `ap-southeast-2` / `baraat-dispatch-staging` (`UPDATE_COMPLETE`)
-- **Amplify Preview:** `https://staging.d3fh0i41stzxlu.amplifyapp.com` (`200 OK`)
+- **Amplify Hosting (Public App):** `https://staging.d3fh0i41stzxlu.amplifyapp.com` (`200 OK`)
 - **API Base URL:** `https://388ib06ez5.execute-api.ap-southeast-2.amazonaws.com/staging`
-- **Completed:**
-  - `PollerScheduleState` defaults to `DISABLED` so scheduled polling does not mutate `WED#101` mid-demo; toggleable via `sam deploy --parameter-overrides PollerScheduleState=ENABLED`.
-  - Full deployment, secret-injection, reset, rollback, and cleanup guide published in `docs/cloud/deployment-runbook.md`.
-  - Clean `WED#101` reset exercised (`revision: 1`), `9/9` unit tests passed, `/v1/health` and Amplify Hosting both return `200 OK`.
+- **Teammate Integration Confirmed on AWS:**
+  - `baraat-dispatch-packages-staging:2` attached to `baraat-dispatch-planner-staging` and `baraat-dispatch-poller-staging` (bundles `packages/dispatch` `A1`–`A9` and `packages/operations` `R1`–`R6`).
+  - Amplify Hosting serves the latest `web/` build (`web/src/shell.tsx`, `web/src/people/`, `web/src/cloud/`).
+  - RailRadar & Aviationstack keys injected into SSM Parameter Store `SecureString` (Version 2).
+  - `$10/mo` AWS Budget alert (`MonthlyCostBudget`) active for `goelraghav646@gmail.com`.
+  - All 3 CloudWatch alarms `OK`; `NotificationDlq` = `0`; `WED#101` seeded at `revision: 1`.
