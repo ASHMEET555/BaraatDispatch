@@ -498,6 +498,27 @@ def lambda_handler(event: dict[str, Any], context: object) -> dict[str, Any]:
             if route_key == "POST /v1/weddings/{id}/imports":
                 status, result = workspaces.save(table, wedding_id, owner, body)
                 return _resp(status, result)
+            if route_key in ("POST /v1/weddings/{id}/arrival-check", "POST /v1/weddings/{id}/road"):
+                from workspace_intelligence import check, road
+                workspace = workspaces.read(table, wedding_id, owner)
+                if not workspace:
+                    return _err(404, "WORKSPACE_NOT_FOUND", "Workspace not found", trace_id)
+                wedding = workspace["wedding"]
+                if route_key.endswith("/road"):
+                    points = wedding.get("points", {})
+                    origin, destination = body.get("from"), body.get("to")
+                    if origin not in ("Train", "Flight", "Hotel") or destination not in ("Train", "Flight", "Hotel") or origin == destination or origin not in points or destination not in points:
+                        return _err(422, "MISSING_POINTS", "Save the two route endpoints first", trace_id)
+                    status, result = road(table, [points[origin], points[destination]])
+                else:
+                    def secret(mode):
+                        param = "train-api-key" if mode == "Train" else "flight-api-key"
+                        try:
+                            return _ssm.get_parameter(Name=os.environ["WORKSPACE_SECRET_PREFIX"] + param, WithDecryption=True)["Parameter"]["Value"]
+                        except ClientError:
+                            return ""
+                    status, result = check(table, wedding, body.get("actor"), secret)
+                return _resp(status, result)
             if route_key == "POST /v1/weddings/{id}/workspace-links":
                 status, result = workspaces.issue(table, wedding_id, owner, body)
                 return _resp(status, result)

@@ -1,6 +1,9 @@
-import {useEffect, useState, type FormEvent} from 'react'
+import {WorkspaceArrivals} from './workspace-arrivals'
+import {lazy, Suspense, useEffect, useState, type FormEvent} from 'react'
 import {cloudEnabled, cloudWorkspace, createRoleLink, signIn, type Workspace} from './wedding-api'
-import {buildItinerary, newWedding, pickupTime, type Wedding} from './wedding-plan'
+import {buildItinerary, journeyKey, newWedding, pickupTime, type Wedding} from './wedding-plan'
+
+const WorkspaceMap = lazy(() => import('./workspace-map').then(module => ({default:module.WorkspaceMap})))
 
 const prefix = 'baraat.wedding.'
 const steps = ['Wedding details', 'Fleet', 'Families', 'Coordinators', 'Pickup itinerary']
@@ -80,7 +83,7 @@ export function WeddingWorkspace() {
     const rowId = edit || crypto.randomUUID()
     const replace = <T extends {id: string},>(rows: T[], row: T) => edit
       ? rows.map(item => item.id === row.id ? row : item) : [...rows, row]
-    if (Array.from(form.values()).some(value => typeof value === 'string' && !value.trim())) {
+    if (Array.from(form.entries()).some(([key,value]) => key !== 'serviceDate' && typeof value === 'string' && !value.trim())) {
       setMessage('Fill in every field before continuing.')
       return
     }
@@ -100,31 +103,44 @@ export function WeddingWorkspace() {
     if (step === 2) setWedding({...wedding, families: replace(wedding.families, {id: rowId, name: string('name'),
       people: number('people'), bags: number('bags'), priority: checked('priority'), accessible: checked('accessible'),
       wait: number('wait'), mode: string('mode') === 'Train' ? 'Train' : 'Flight', service: string('service').toUpperCase(),
-      arrival: string('arrival'), gate: string('gate')})})
+      arrival: string('arrival'), ...(string('serviceDate') ? {serviceDate:string('serviceDate')} : {}), gate: string('gate')})})
     if (step === 3) setWedding({...wedding, desks: replace(wedding.desks, {id: rowId, name: string('name'), post: string('post'), phone: string('phone')})})
     event.currentTarget.reset()
     setEdit('')
     setMessage('')
   }
 
+  async function persist(draft: Wedding) {
+    const keys = new Set(draft.families.map(family => journeyKey(draft,family)))
+    const candidate = draft.disruptions ? {...draft,disruptions:Object.fromEntries(Object.entries(draft.disruptions).filter(([key])=>keys.has(key)))} : draft
+    const next = connected ? await cloudWorkspace(candidate.id,{wedding:candidate,revision:cloudRevision})
+      : await navigator.locks.request(prefix + candidate.id, () => {
+        const latest = readSaved(candidate.id)
+        if (latest && latest.revision !== saved?.revision) throw Error('This wedding changed in another tab. Reload before saving.')
+        const result = {wedding:candidate,revision:(latest?.revision ?? 0)+1}
+        localStorage.setItem(prefix+candidate.id,JSON.stringify(result))
+        return result
+      })
+    if (connected) {setCloudRevision(next.revision);setSyncedWedding(next.wedding)}
+    else setSaved(next)
+    setWedding(next.wedding)
+    history.replaceState({}, '', '/workspace?wedding='+candidate.id)
+    return next
+  }
+
   async function save() {
     setBusy(true)
     try {
-      const saveLocal = () => {
-        const latest = readSaved(wedding.id)
-        if (latest && latest.revision !== saved?.revision) throw Error('This wedding changed in another tab. Reload before saving.')
-        const next = {wedding, revision: (latest?.revision ?? 0) + 1}
-        localStorage.setItem(prefix + wedding.id, JSON.stringify(next))
-        return next
-      }
-      const next = connected ? await cloudWorkspace(wedding.id, {wedding, revision: cloudRevision})
-        : await navigator.locks.request(prefix + wedding.id, saveLocal)
-      if (connected) {setCloudRevision(next.revision); setSyncedWedding(wedding)}
-      else setSaved(next)
-      history.replaceState({}, '', `/workspace?wedding=${wedding.id}`)
-      setMessage(`Revision ${next.revision} saved ${connected ? 'to AWS' : 'on this browser'}.`)
-    } catch (error) { setMessage((error as Error).message) }
-    finally { setBusy(false) }
+      const next = await persist(wedding)
+      setMessage('Revision '+next.revision+' saved '+(connected?'to AWS':'on this browser')+'.')
+    } catch (error) {setMessage((error as Error).message)}
+    finally {setBusy(false)}
+  }
+
+  async function updateOperations(next: Wedding) {
+    if (!ready) throw Error('Add wedding details, fleet and families first.')
+    if (connected && !cloudRevision) throw Error('Save or load this wedding first.')
+    await persist(next)
   }
 
   async function loadCloud() {
@@ -207,6 +223,7 @@ export function WeddingWorkspace() {
           <Field label="Maximum wait (minutes)" name="wait" type="number" min={0} max={180} value={family?.wait ?? 30}/>
           <label>Arrival mode<select name="mode" defaultValue={family?.mode}><option>Train</option><option>Flight</option></select></label>
           <Field label="Train or flight number" name="service" value={family?.service}/>
+          <label>Operating date (optional)<input name="serviceDate" type="date" defaultValue={family?.serviceDate}/></label>
           <Field label="Scheduled arrival" name="arrival" type="datetime-local" value={family?.arrival}/>
           <Field label="Pickup gate" name="gate" value={family?.gate}/>
           <label className="check-field"><input type="checkbox" name="priority" defaultChecked={family?.priority}/>Priority or elderly guests</label>
@@ -229,7 +246,7 @@ export function WeddingWorkspace() {
       {!ready && <p>Add wedding details, a cab and a family to generate a schedule.</p>}
       <div className="wedding-actions">
         <label>View as <select value={view} onChange={event => {setView(event.target.value); setActor(''); setShareLink('')}}>
-          <option>Coordinator</option><option>Driver</option><option>Guest</option><option>Arrivals</option>
+          <option>Coordinator</option><option>Driver</option><option>Guest</option><option>Arrivals</option><option>Map</option>
         </select></label>
         {(view === 'Driver' || view === 'Guest') && <label>{view === 'Driver' ? 'Vehicle' : 'Family'} <select aria-label={view === 'Driver' ? 'Vehicle' : 'Family'} value={actor} onChange={event => {setActor(event.target.value); setShareLink('')}}>
           <option value="">Select…</option>{(view === 'Driver' ? wedding.cabs : wedding.families).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
@@ -245,11 +262,10 @@ export function WeddingWorkspace() {
       </div>}
       {view === 'Guest' && actor && <p>Warm Wait · Stay indoors until your driver confirms arrival. These times are planned.</p>}
       {view === 'Coordinator' && unassigned.length > 0 && <p className="unassigned"><strong>Needs review</strong> · {unassigned.map(item => item.name).join(', ')}. Check vehicle capacity, accessibility, availability or wait limits.</p>}
-      {view === 'Arrivals' && <ul className="arrival-list">{[...new Map(wedding.families.map(item =>
-        [JSON.stringify([item.mode, item.service, item.arrival]), item])).values()].map(item => <li key={item.id}>
-          <strong>{item.service}</strong> · {item.mode === 'Train' ? wedding.station : wedding.airport} · {pickupTime(new Date(item.arrival + '+05:30').getTime())} · Scheduled
-        </li>)}</ul>}
-      {view !== 'Arrivals' && <div className="workspace-runs">{visible.map(run => <article key={`${run.cab}:${run.at}`}>
+      {view === 'Arrivals' && <WorkspaceArrivals wedding={wedding} connected={connected && cloudRevision > 0} update={updateOperations}/>}
+      {view === 'Map' && <Suspense fallback={<p>Loading map…</p>}><WorkspaceMap wedding={wedding} connected={connected && cloudRevision > 0} update={updateOperations}/></Suspense>}
+      {view === 'Guest' && actor && !visible.length && <p>Your pickup is awaiting coordinator review.</p>}
+      {view !== 'Arrivals' && view !== 'Map'  && <div className="workspace-runs">{visible.map(run => <article key={`${run.cab}:${run.at}`}>
         <h3>{wedding.cabs.find(item => item.id === run.cab)?.name}</h3>
         <p>{pickupTime(run.at)} · {run.mode === 'Train' ? wedding.station : wedding.airport}, {run.gate} → {wedding.hotel}</p>
         <p>Venue ETA {pickupTime(run.drop)}</p>

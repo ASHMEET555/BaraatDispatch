@@ -64,3 +64,7 @@ Raghav has merged the R6 audit (PR #16). His harness passes local T16; staging T
 Branch codex/wedding-workspace from main ec72239. Start with npm --prefix web run dev and open the root. The demo coordinator moved to /coordinator. The custom builder uses /workspace and its own browser storage keys. Complete wedding details, fleet and families, then save the itinerary.
 
 Cloud wiring adds UUID workspace reads/imports to the existing API Gateway and Lambda, uses single-item DynamoDB conditional revisions, and adds expiring scoped pickup links. README lists the Amplify build settings. The cloud deployment owner still needs to release the SAM and Amplify builds and run a real Cognito save/open round trip. Existing provider quotas were untouched. Custom role links are itinerary views. The Wedding 101 operational workflows retain their current transports.
+
+
+## Features 2 and 3
+The restored workspace pages and tables remain the starting point. In a saved workspace use View as → Arrivals or Map. The provider path reuses the existing adapters with one upstream attempt, reserves a shared key before lookup, and counts monthly attempts. An applied journey change persists a new workspace revision. Role links project the amended plan from AWS. Map accepts saved microdegree endpoints, shows OSM tiles and OSRM road-only geometry, and keeps preview position separate from device GPS. AWS deployment and live provider verification are pending. Four default road corridors were fetched from OSRM without train/flight requests.

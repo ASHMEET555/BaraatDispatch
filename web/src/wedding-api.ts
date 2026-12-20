@@ -39,3 +39,14 @@ export async function createRoleLink(id: string, role: 'Driver' | 'Guest', actor
   if (typeof grant.token !== 'string') throw Error('The API did not return a pickup link.')
   return `${location.origin}/pickup#key=${encodeURIComponent(grant.token)}`
 }
+
+export async function workspaceAction<T>(id: string, action: 'arrival-check' | 'road', input: object): Promise<T> {
+  const response = await fetch(cloudConfig.apiBaseUrl.replace(/\/$/,'') + '/v1/weddings/' + encodeURIComponent(id) + '/' + action, {
+    method: 'POST', cache: 'no-store',
+    headers: {Authorization: 'Bearer ' + token, 'Content-Type':'application/json'},
+    body: JSON.stringify(input),
+  })
+  const result = await response.json()
+  if (!response.ok) throw Error(result.message || result.error?.message || 'Request unavailable.')
+  return result as T
+}

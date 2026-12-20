@@ -9,6 +9,8 @@ from datetime import datetime
 
 from botocore.exceptions import ClientError
 
+from workspace_intelligence import identity
+
 WORKSPACE_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 TOKEN = re.compile(r"[A-Za-z0-9_-]{43}")
 
@@ -34,7 +36,7 @@ def _time(value):
 def validate(wedding, wedding_id):
     if not isinstance(wedding, dict) or wedding.get("id") != wedding_id:
         return False
-    if set(wedding) != {"id", "name", "city", "hotel", "station", "airport", "trainMinutes", "flightMinutes", "cabs", "families", "desks"}:
+    if set(wedding) - {"points", "disruptions"} != {"id", "name", "city", "hotel", "station", "airport", "trainMinutes", "flightMinutes", "cabs", "families", "desks"}:
         return False
     if not all(_text(wedding[key]) for key in ("name", "city", "hotel", "station", "airport")):
         return False
@@ -60,7 +62,9 @@ def validate(wedding, wedding_id):
             return False
         ids = set()
         for row in rows:
-            if not isinstance(row, dict) or set(row) != {"id", *rules}:
+            if not isinstance(row, dict) or set(row) - ({"serviceDate"} if section == "families" else set()) != {"id", *rules}:
+                return False
+            if "serviceDate" in row and (not isinstance(row["serviceDate"], str) or not _time(row["serviceDate"] + "T00:00")):
                 return False
             row_id = row["id"]
             if not isinstance(row_id, str) or not WORKSPACE_ID.fullmatch(row_id) or row_id in ids:
@@ -68,6 +72,27 @@ def validate(wedding, wedding_id):
             ids.add(row_id)
             if not all(check(row[field]) for field, check in rules.items()):
                 return False
+    points = wedding.get("points", {})
+    if not isinstance(points, dict) or set(points) - {"Train", "Flight", "Hotel"}:
+        return False
+    if any(not isinstance(point, list) or len(point) != 2 or
+           not _integer(point[0], -90_000_000, 90_000_000) or
+           not _integer(point[1], -180_000_000, 180_000_000) for point in points.values()):
+        return False
+    disruptions = wedding.get("disruptions", {})
+    keys = {"|".join(identity(wedding, family)) for family in wedding["families"]}
+    if not isinstance(disruptions, dict) or len(disruptions) > 100:
+        return False
+    for key, entry in disruptions.items():
+        if key not in keys or not isinstance(entry, dict) or set(entry) != {"kind", "eta", "gate", "reason", "at"}:
+            return False
+        if entry["kind"] not in ("Delay", "Early arrival", "Cancellation", "Diversion", "Gate change", "Override"):
+            return False
+        if not _text(entry["reason"]) or not _text(entry["gate"] or "-") or not _integer(entry["at"], 0, 5_000_000_000_000):
+            return False
+        if entry["eta"] is not None and not _integer(entry["eta"], 946684800000, 4102444800000):
+            return False
+
     for field in ("name", "driver"):
         if len({cab[field].strip().casefold() for cab in wedding["cabs"]}) != len(wedding["cabs"]):
             return False
@@ -99,7 +124,7 @@ def save(table, wedding_id, owner, body):
         }
     try:
         table.put_item(Item={
-            **_key(wedding_id), "owner": owner, "wedding": wedding, "revision": revision + 1,
+            **_key(wedding_id), "owner": owner, "wedding": wedding, "revision": revision + 1, "lastEditedBy": owner, "editedAt": int(time.time()),
         }, **options)
     except ClientError as error:
         if error.response["Error"]["Code"] == "ConditionalCheckFailedException":
@@ -149,9 +174,14 @@ def itinerary(wedding):
         return int(datetime.fromisoformat(value).replace(tzinfo=ist).timestamp() * 1000)
 
     minute = 60_000
-    families = {row["id"]: row for row in wedding["families"]}
+    families = {}
+    for row in wedding["families"]:
+        update = wedding.get("disruptions", {}).get("|".join(identity(wedding, row)), {})
+        if update.get("kind") in ("Cancellation", "Diversion"):
+            continue
+        families[row["id"]] = {**row, "gate": update.get("gate") or row["gate"], "eta": update.get("eta")}
     def ready(family):
-        return millis(family["arrival"]) + 10 * minute
+        return (family.get("eta") or millis(family["arrival"])) + 10 * minute
 
     pickups = []
     for family in sorted(families.values(), key=lambda f: (ready(f) + f["wait"] * minute, not f["priority"], f["id"])):
