@@ -1,0 +1,82 @@
+import {createRequire} from 'node:module'
+import {existsSync} from 'node:fs'
+
+const require = createRequire(new URL('../../tests/browser/package.json', import.meta.url))
+const {chromium, expect} = require('@playwright/test')
+const channel = process.platform === 'win32' && !existsSync(chromium.executablePath()) ? 'msedge' : undefined
+const browser = await chromium.launch({channel})
+const baseURL = process.env.SHELL_BASE_URL ?? 'http://127.0.0.1:5192'
+
+try {
+  const context = await browser.newContext({baseURL})
+  const page = await context.newPage()
+  const failures = []
+  page.on('pageerror', error => failures.push(error.message))
+  async function fill(fields) {
+    for (const [label, value] of Object.entries(fields)) await page.getByLabel(label, {exact: true}).fill(value)
+  }
+  async function noOverflow() {
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  }
+  for (const [width, height] of [[360, 640], [390, 844], [1280, 800]]) {
+    await page.setViewportSize({width, height})
+    await page.goto('/')
+    await expect(page.getByRole('heading', {level: 1})).toContainText('Every guest picked up')
+    await noOverflow()
+  }
+  await page.getByRole('button', {name: 'Try a +45 min fog delay'}).click()
+  await expect(page.locator('.example-changed')).toContainText('Cab 02')
+  await page.getByRole('link', {name: 'Explore Wedding 101'}).click()
+  await expect(page.getByText('Explore Wedding 101', {exact: true})).toBeVisible()
+  await page.getByRole('button', {name: 'Dismiss guide'}).click()
+  await expect(page.getByText('Explore Wedding 101', {exact: true})).toHaveCount(0)
+
+  await page.goto('/')
+  await page.getByRole('link', {name: 'Create your wedding'}).click()
+  await fill({'Wedding name': 'Mehta Wedding', City: 'Delhi', 'Venue or hotel address': 'The Ashok',
+    'Railway station': 'NDLS', 'Airport terminal': 'DEL T3'})
+  await page.getByRole('button', {name: 'Continue to fleet'}).click()
+  await fill({'Cab name or plate': 'DL Cab 01', 'Driver name': 'Arun', 'Passenger seats': '4',
+    'Bag slots': '3', 'Available from': '2026-12-20T05:00'})
+  await page.getByRole('button', {name: 'Add cab'}).click()
+  await page.getByRole('button', {name: 'Continue', exact: true}).click()
+  const fields = {'Family name': 'Kapoor', People: '2', Bags: '1', 'Train or flight number': '12919',
+    'Scheduled arrival': '2026-12-20T05:15', 'Pickup gate': 'Gate 4'}
+  await fill(fields)
+  await page.getByRole('button', {name: 'Add family'}).click()
+  await fill({...fields, 'Family name': 'Gill'})
+  await page.getByLabel('Wheelchair assistance needed').check()
+  await page.getByRole('button', {name: 'Add family'}).click()
+  await page.getByRole('button', {name: 'Continue', exact: true}).click()
+  await fill({'Coordinator name': 'Simran', 'Contact number': '0123456789'})
+  await page.getByRole('button', {name: 'Add coordinator'}).click()
+  await page.getByRole('button', {name: 'Generate itinerary'}).click()
+  await expect(page.locator('.workspace-runs')).toContainText('Kapoor')
+  await expect(page.locator('.unassigned')).toContainText('Gill')
+  await page.getByRole('button', {name: 'Save wedding'}).click()
+  await expect(page.getByRole('status')).toContainText('Revision 1 saved')
+  await page.reload()
+  await expect(page.getByRole('heading', {name: 'Mehta Wedding'})).toBeVisible()
+  const mirror = await context.newPage()
+  await mirror.goto(page.url())
+  await page.getByLabel('View as').selectOption('Guest')
+  await page.getByLabel('Family', {exact: true}).selectOption({label: 'Kapoor'})
+  await expect(page.locator('.workspace-runs')).toContainText('Kapoor')
+  await expect(page.locator('.workspace-runs')).not.toContainText('Gill')
+  await page.getByLabel('View as').selectOption('Arrivals')
+  await expect(page.locator('.arrival-list li')).toHaveCount(1)
+  await page.getByRole('button', {name: 'Wedding details'}).click()
+  await fill({'Wedding name': 'Mehta Reception'})
+  await page.getByRole('button', {name: 'Continue to fleet'}).click()
+  await page.getByRole('button', {name: 'Pickup itinerary', exact: true}).click()
+  await page.getByRole('button', {name: 'Save wedding'}).click()
+  await expect(mirror.getByRole('heading', {name: 'Mehta Reception'})).toBeVisible()
+  for (const [width, height] of [[360, 640], [390, 844], [1280, 800]]) {
+    await page.setViewportSize({width, height})
+    await noOverflow()
+  }
+  expect(failures).toEqual([])
+  console.log('Workspace smoke passed at 360, 390 and 1280 px.')
+} finally {
+  await browser.close()
+}

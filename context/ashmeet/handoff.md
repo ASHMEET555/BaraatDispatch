@@ -58,3 +58,9 @@ The allocator now rejects malformed timestamp and boolean fields. With a board c
 Open docs/dispatch/a9-write-up.md for the write-up, credits, and evidence review matrix. In the local coordinator, run the driver-first fixture and expand Review decision evidence. Verify that the stale planner attempt has no resulting revision and Cab 03 appears only on the committed retry. Use the duplicate and timeout cases to verify non-write evidence.
 
 Raghav has merged the R6 audit (PR #16). His harness passes local T16; staging T16 remains a shared check. goel-raghav has C1–C5 merged, with C6/C7 work visible in PR #11. The deployed evidence depends on goel-raghav connecting the real proposal and on agreeing the v1 browser wiring with Raghav. This batch changes only the fixture evidence, coordinator display, and Ashmeet-owned documentation.
+
+## Feature 1 handoff
+
+Branch codex/wedding-workspace from main ec72239. Start with npm --prefix web run dev and open the root. The demo coordinator moved to /coordinator. The custom builder uses /workspace and its own browser storage keys. Complete wedding details, fleet and families, then save the itinerary.
+
+Cloud wiring adds UUID workspace reads/imports to the existing API Gateway and Lambda, uses single-item DynamoDB conditional revisions, and adds expiring scoped pickup links. README lists the Amplify build settings. The cloud deployment owner still needs to release the SAM and Amplify builds and run a real Cognito save/open round trip. Existing provider quotas were untouched. Custom role links are itinerary views. The Wedding 101 operational workflows retain their current transports.

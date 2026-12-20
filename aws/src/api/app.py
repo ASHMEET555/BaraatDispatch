@@ -15,6 +15,7 @@ from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
 from solver_stub import solve_stub
+import workspaces
 from transactions import (
     ALLOWED_DRIVER_TRANSITIONS,
     TransactionConflictError,
@@ -479,6 +480,29 @@ def lambda_handler(event: dict[str, Any], context: object) -> dict[str, Any]:
         return _err(400, "MALFORMED_JSON", "Request body must be valid JSON", trace_id)
 
     try:
+        if not isinstance(body, dict):
+            return _err(400, "MALFORMED_JSON", "Expected an object", trace_id)
+        if route_key == "POST /v1/workspace-links/exchange":
+            result = workspaces.role_view(table, body.get("token"))
+            return _resp(200, result) if result else _err(404, "LINK_UNAVAILABLE", "Link expired or unavailable", trace_id)
+
+        wedding_id = path_params.get("id", "")
+        if workspaces.WORKSPACE_ID.fullmatch(wedding_id):
+            claims = event.get("requestContext", {}).get("authorizer", {}).get("jwt", {}).get("claims", {})
+            owner = claims.get("sub")
+            if not owner:
+                return _err(401, "UNAUTHORIZED", "Coordinator sign-in required", trace_id)
+            if route_key == "GET /v1/weddings/{id}/board":
+                workspace = workspaces.read(table, wedding_id, owner)
+                return _resp(200, workspace) if workspace else _err(404, "WORKSPACE_NOT_FOUND", "Workspace not found", trace_id)
+            if route_key == "POST /v1/weddings/{id}/imports":
+                status, result = workspaces.save(table, wedding_id, owner, body)
+                return _resp(status, result)
+            if route_key == "POST /v1/weddings/{id}/workspace-links":
+                status, result = workspaces.issue(table, wedding_id, owner, body)
+                return _resp(status, result)
+            return _err(404, "ROUTE_NOT_FOUND", "Unsupported custom workspace route", trace_id)
+
         if route_key == "GET /v1/weddings/{id}/board":
             return _handle_get_board(table, path_params["id"], trace_id)
 

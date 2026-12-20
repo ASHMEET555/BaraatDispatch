@@ -15,7 +15,7 @@ try {
   const driver = await context.newPage()
   const guest = await context.newPage()
 
-  await coordinator.goto('/')
+  await coordinator.goto('/coordinator')
   await expect(coordinator.getByRole('heading', { name: 'Pickup timeline' })).toBeVisible()
   await expect(coordinator.getByText('Revision 1', { exact: true })).toBeVisible()
   await expect(coordinator.getByRole('article', { name: 'Cab 01' })).toContainText('Mehta')
@@ -84,7 +84,7 @@ try {
   await expect(coordinator.getByRole('article', { name: 'Cab 01' })).toContainText('Mehta')
 
   for (const page of [coordinator, driver, guest, arrivals, planner]) {
-    await expect(page.getByRole('navigation', { name: 'Demo views' })).toBeVisible()
+    await expect(page.getByRole('navigation', { name: 'Main navigation' })).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
   }
   console.log('Passed: three-tab pickup, scoped guest, pending issue, feed fault, isolated replay, and mobile layout.')

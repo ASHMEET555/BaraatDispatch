@@ -60,3 +60,57 @@ a:focus-visible, summary:focus-visible, select:focus-visible { outline: 2px soli
 .arrival-times dt { font-weight: 650; }
 .arrival-times dd { margin: 0; color: var(--muted); }
 .run-card h3 { margin: 0; font-size: 1rem; }
+
+.wedding-site { max-width: 78rem; color: #14283f; }
+.wedding-hero { display: grid; grid-template-columns: 1.12fr .88fr; gap: clamp(1.5rem,5vw,5rem); align-items: center; padding: clamp(2rem,4.5vw,4.5rem) 0 3rem; }
+.wedding-site h1 { color: #14283f; margin: .25rem 0 1rem; }
+.hero-copy h1 { font-size: clamp(2.75rem,4.75vw,4.8rem); }
+.hero-copy em { color: var(--clay); font-weight: inherit; }
+.hero-copy > p:not(.eyebrow) { max-width: 46ch; font-size: 1.07rem; }
+.wedding-actions { display:flex; align-items:center; gap:.65rem; flex-wrap:wrap; margin-block: 1rem; }
+.wedding-button { display:inline-flex; align-items:center; min-height:44px; padding:.6rem .9rem; background:var(--cobalt); color:var(--canvas); border:1px solid var(--cobalt); border-radius:.55rem; text-decoration:none; font-weight:650; transition:background .18s, transform .18s; }
+.wedding-button:hover { background:#181da8; transform:translateY(-2px); }
+.wedding-button.outline { color: #14283f; background: var(--canvas); border-color:#b9bcc3; }
+.wedding-button:focus-visible, .builder select:focus-visible, .builder input:focus-visible { outline: 2px solid var(--cobalt); outline-offset: 3px; }
+.hero-board { min-width:0; padding:clamp(1rem,3vw,2rem); background:#14283f; color:#faf9f5; border-radius:1.35rem; box-shadow:0 18px 45px #14283f26; animation:hero-enter .48s ease-out both; }
+@keyframes hero-enter { from {opacity:0; transform:translateY(12px)} to {opacity:1; transform:translateY(0)} }
+.hero-board-top, .example-row { display:flex; gap:.65rem; align-items:center; justify-content:space-between; }
+.preview-tag { color:#ffdfad; font-size:.8rem; }
+.hero-board h2 { font:400 clamp(1.7rem,3vw,2.7rem) Georgia,serif; }
+.example-row { background:#223c55; padding:.8rem; border:1px solid #48617b; border-radius:.55rem; margin-block:.55rem; transition:background .25s; }
+.example-row > div { flex:1; }
+.example-row small { display:block; color:#e6e6e0; }
+.example-dot { width:.65rem; height:.65rem; flex:none; border-radius:50%; background:#91d2ae; }
+.example-dot.clay { background:#efa269; }
+.example-changed { background:#614033; border-color:#d89532; }
+.example-trigger { width:100%; display:flex; justify-content:space-between; align-items:center; margin-top:.8rem; background:#f1c484; color:#14283f; }
+.example-trigger:hover { background:#ffdaa4; }
+.wedding-features, .workspace-runs { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:1rem; }
+.wedding-features article, .workspace-runs article, .builder-panel { background:var(--surface); border:1px solid var(--border); border-radius:1rem; padding:clamp(1rem,3vw,1.7rem); }
+.wedding-features span { color:var(--clay); font-weight:700; }
+.wedding-features h2, .builder-panel h2 { font:400 1.65rem Georgia,serif; }
+.builder { overflow-wrap:anywhere; }
+.builder-steps { display:flex; flex-wrap:wrap; gap:.55rem; margin:1rem 0; }
+.builder button, .demo-guide button { min-height:44px; }
+.builder-form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem; }
+.builder-form label { display:grid; gap:.35rem; font-weight:600; min-width:0; }
+.builder input:not([type=checkbox]), .builder select { width:100%; min-width:0; min-height:44px; color:#14283f; background:var(--canvas); border:1px solid #a8a8a1; border-radius:.4rem; padding:.45rem; font:inherit; }
+.builder-form .check-field { display:flex; align-items:center; min-height:44px; }
+.builder-form .wedding-actions { grid-column:1/-1; }
+.builder-rows { padding:0; }
+.builder-rows li { display:flex; flex-wrap:wrap; gap:.6rem; align-items:center; padding:.4rem 0; }
+.builder-rows strong { margin-right:auto; }
+.unassigned { border-left:4px solid var(--clay); padding:.6rem; }
+.cloud-connect { margin-block:1.2rem; }
+.cloud-connect summary { padding:.65rem 0; cursor:pointer; }
+.demo-guide { display:flex; gap:1rem; justify-content:space-between; align-items:center; flex-wrap:wrap; }
+@media (max-width: 720px) {
+  .wedding-hero, .wedding-features, .workspace-runs, .builder-form { grid-template-columns:minmax(0,1fr); }
+  .wedding-hero { padding-top:1.8rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hero-board { animation:none; }
+  .wedding-button, .example-row { transition:none; }
+}
+
+.app-header nav a { display:inline-flex; align-items:center; min-height:44px; }

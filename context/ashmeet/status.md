@@ -7,3 +7,10 @@
 - Environment: Local fixtures and browser harness.
 - Dependencies: Real AWS proposal integration and deployed three-session evidence.
 - Next: Team reviews one deployment SHA, redacted evidence and video before A10.
+
+## Feature 1 start
+Ashmeet owns the landing page and wedding workspace on codex/wedding-workspace (main ec72239). Scope includes web, v1 workspace payloads and user-authorized AWS API/persistence changes. Existing provider and people workflows stay in their current modules. Cloud deployment remains with goel-raghav.
+
+Feature 1 implementation checkpoint. The landing page, browser builder, itinerary projections and AWS source changes are in the isolated worktree. Local API tests cover owner isolation, stale writes, invalid data, scoped links and expiry. Connected verification uses an in-memory table through the Lambda handler. No AWS stack was updated.
+
+Verification complete. TypeScript and Vite build passed, 144 dispatch/operations/snapshot tests passed, 16 AWS unit tests passed, 23 Playwright tests passed, and both shell and workspace smoke tests passed. Workspace smoke covered 360x640, 390x844 and 1280x800. SAM syntax and route wiring checked locally. Cloud deployment and a real Cognito/DynamoDB round trip remain unverified.

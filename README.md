@@ -58,3 +58,11 @@ python web/server/capture-arrivals.py
 ```
 
 The capture uses the existing RailRadar and Aviationstack adapters. Open **Arrivals** in the dev server to see the saved results and capture time. Refreshing the page reads the saved snapshot. Wedding 101 simulations are still shown in a separate section and use their own fixture data.
+
+## Custom wedding workspace
+
+Open the site root for the interactive landing page. **Explore Wedding 101** starts the guided rehearsal at /coordinator. **Create your wedding** opens the builder at /workspace. Add a fleet, families and coordinator desks, then generate and save the itinerary. Browser saves are visible across tabs on the same origin. Coordinator, Driver, Guest and Arrivals inside the workspace are planning projections. Guest Warm Wait stays in effect until a driver confirms arrival through an operational workflow.
+
+The itinerary takes scheduled arrivals in IST, adds ten minutes to reach the gate, and respects passenger seats, bag slots, accessible vehicles, departure windows and estimated round-trip travel time. It pools compatible families when capacity allows and lists unresolved families for coordinator review. Arrivals are based on the coordinator's schedule.
+
+For connected workspaces, build the web app with the SAM outputs ApiBaseUrl, CognitoClientId and AwsRegion as VITE_API_BASE_URL, VITE_COGNITO_CLIENT_ID and VITE_AWS_REGION. The SAM stack must include this branch's workspace routes and allow the Amplify origin. A coordinator signs in with an existing Cognito account that has a permanent password. Save to AWS persists the workspace to DynamoDB. To open it on another device, use the saved workspace URL, sign in with the owning account and load the latest cloud revision. A coordinator can generate one-hour, read-only pickup links scoped to an individual driver or family after saving. Send these links only to the intended recipient.
