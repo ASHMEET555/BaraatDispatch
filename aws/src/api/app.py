@@ -498,6 +498,35 @@ def lambda_handler(event: dict[str, Any], context: object) -> dict[str, Any]:
             if route_key == "POST /v1/weddings/{id}/imports":
                 status, result = workspaces.save(table, wedding_id, owner, body)
                 return _resp(status, result)
+            if route_key == "POST /v1/weddings/{id}/arrival-check":
+                from workspace_feed import lookup
+                import re
+
+                board = workspaces.read(table, wedding_id, owner)
+                if not board:
+                    return _resp(404, {"message": "Workspace unavailable."})
+                family = next((f for f in board["wedding"]["families"] if f["id"] == body.get("actor")), None)
+                hub = body.get("hub")
+                if not family or not isinstance(hub, str) or not re.fullmatch("[A-Z]{2,5}", hub):
+                    return _resp(422, {"message": "Select a saved service and valid destination code."})
+                mode, service, date = family["mode"], family["service"], family["arrival"][:10]
+                key = {"PK": "PROVIDER_LOOKUP", "SK": json.dumps([mode, service, date, hub])}
+                now = int(time.time())
+                # Reserve the lookup before contacting the provider, including concurrent clicks.
+                try:
+                    table.put_item(Item={**key, "ttl": now + 900}, ConditionExpression="attribute_not_exists(PK) OR #expiry < :now",
+                                   ExpressionAttributeNames={"#expiry": "ttl"}, ExpressionAttributeValues={":now": now})
+                except ClientError as exc:
+                    if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
+                        raise
+                    cached = table.get_item(Key=key, ConsistentRead=True).get("Item", {})
+                    return _resp(200, cached.get("result", {"message": "Lookup already in progress."}))
+                stage = os.environ.get("STAGE", "staging")
+                param = "train-api-key" if mode == "Train" else "flight-api-key"
+                secret = _ssm.get_parameter(Name=f"/baraat-dispatch/{stage}/{param}", WithDecryption=True)["Parameter"]["Value"]
+                result = lookup(mode, service, date, hub, "" if secret.startswith("MOCK_") else secret)
+                table.put_item(Item={**key, "ttl": now + 900, "result": result})
+                return _resp(200, result)
             if route_key == "POST /v1/weddings/{id}/workspace-links":
                 status, result = workspaces.issue(table, wedding_id, owner, body)
                 return _resp(status, result)

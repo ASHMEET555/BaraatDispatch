@@ -3,7 +3,8 @@ import type {Wedding} from './wedding-plan'
 
 export type Workspace = {wedding: Wedding; revision: number}
 export const cloudEnabled = Boolean(cloudConfig.apiBaseUrl && cloudConfig.cognitoClientId)
-let token = ''
+let token = sessionStorage.getItem('baraat.coordinatorSession') ?? ''
+export const hasSession = () => Boolean(token)
 
 export async function signIn(email: string, password: string) {
   const response = await fetch(`https://cognito-idp.${cloudConfig.region}.amazonaws.com/`, {
@@ -14,6 +15,7 @@ export async function signIn(email: string, password: string) {
   const result = await response.json()
   if (!response.ok || !result.AuthenticationResult?.IdToken) throw Error('Sign-in failed. Use a coordinator account with a permanent password.')
   token = result.AuthenticationResult.IdToken
+  sessionStorage.setItem("baraat.coordinatorSession",token)
 }
 
 export async function cloudWorkspace(id: string, update?: Workspace): Promise<Workspace> {
@@ -38,4 +40,12 @@ export async function createRoleLink(id: string, role: 'Driver' | 'Guest', actor
   const grant = await response.json()
   if (typeof grant.token !== 'string') throw Error('The API did not return a pickup link.')
   return `${location.origin}/pickup#key=${encodeURIComponent(grant.token)}`
+}
+
+export async function cloudArrival(id: string, actor: string, hub: string) {
+  const response = await fetch(cloudConfig.apiBaseUrl.replace(/\/$/, '') + '/v1/weddings/' + encodeURIComponent(id) + '/arrival-check', {
+    method: 'POST', headers: {'Content-Type':'application/json',Authorization:'Bearer ' + token},
+    body: JSON.stringify({actor, hub}),
+  })
+  return response.json()
 }

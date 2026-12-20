@@ -1,5 +1,5 @@
 import {useEffect, useState, type FormEvent} from 'react'
-import {cloudEnabled, cloudWorkspace, createRoleLink, signIn, type Workspace} from './wedding-api'
+import {hasSession, cloudArrival, cloudEnabled, cloudWorkspace, createRoleLink, signIn, type Workspace} from './wedding-api'
 import {buildItinerary, newWedding, pickupTime, type Wedding} from './wedding-plan'
 
 const prefix = 'baraat.wedding.'
@@ -18,18 +18,46 @@ function Field({label, name, value = '', type = 'text', min, max}: {
     maxLength={type === 'tel' ? 30 : 100} /></label>
 }
 
-export function WeddingWorkspace() {
-  const [saved, setSaved] = useState<Workspace | null>(() => readSaved(storageId))
-  const [wedding, setWedding] = useState(() => saved?.wedding ?? {...newWedding(), ...(storageId ? {id: storageId} : {})})
+export function WeddingWorkspace({workspaceId = storageId, role}: {workspaceId?: string; role?: string} = {}) {
+  const [saved, setSaved] = useState<Workspace | null>(() => readSaved(workspaceId))
+  const [wedding, setWedding] = useState(() => saved?.wedding ?? {...newWedding(), ...(workspaceId ? {id: workspaceId} : {})})
+  useEffect(() => {
+    if (workspaceId && saved) {
+      localStorage.setItem('baraat.active', workspaceId)
+      dispatchEvent(new Event('wedding-selected'))
+    }
+  }, [workspaceId, saved])
   const [step, setStep] = useState(saved ? 4 : 0)
   const [edit, setEdit] = useState('')
   const [message, setMessage] = useState('')
-  const [connected, setConnected] = useState(false)
+  const [connected, setConnected] = useState(() => cloudEnabled && hasSession() && sessionStorage.getItem('baraat.cloudWedding') === workspaceId)
   const [cloudRevision, setCloudRevision] = useState(0)
   const [syncedWedding, setSyncedWedding] = useState<Wedding>()
   const [busy, setBusy] = useState(false)
-  const [view, setView] = useState('Coordinator')
-  const [actor, setActor] = useState('')
+  const [view, setView] = useState(role ?? 'Coordinator')
+  const [feedNote,setFeedNote] = useState<Record<string,string>>({})
+  async function checkArrival(item: Wedding['families'][number]) {
+    const hub = item.mode === 'Train' ? wedding.station : wedding.airport
+    const suggested = hub.match(/\(([A-Z]{2,5})\)/)?.[1] ?? (/^[A-Z]{2,5}$/.test(hub) ? hub : '')
+    const code = suggested || window.prompt('Enter the destination airport or station code')?.trim().toUpperCase()
+    if (!code) return
+    const query = new URLSearchParams({mode:item.mode,number:item.service,date:item.arrival.slice(0,10),hub:code})
+    const key = 'baraat.feed:'+wedding.id+':'+item.id
+    setFeedNote(old => ({...old,[key]:'Checking�'}))
+    try {
+      const result = connected ? await cloudArrival(wedding.id,item.id,code) : await fetch('/__workspace_arrival?'+query,{method:'POST'}).then(r => r.json())
+      const text = result.checked ? result.message+' � Checked '+result.checked : result.message || 'Lookup unavailable.'
+      if (result.checked) localStorage.setItem(key+':'+item.service+item.arrival+hub,text)
+      setFeedNote(old => ({...old,[key]:text}))
+    } catch {setFeedNote(old => ({...old,[key]:'Provider unavailable.'}))}
+  }
+  const [,refreshJourneys] = useState(0)
+  useEffect(() => {
+    const update = () => refreshJourneys(n => n + 1)
+    window.addEventListener('storage', update)
+    return () => window.removeEventListener('storage', update)
+  }, [])
+  const [actor, setActor] = useState((role === 'Driver' ? wedding.cabs[0]?.id : role === 'Guest' ? wedding.families[0]?.id : '') ?? '')
   const [shareLink, setShareLink] = useState('')
   const [existing] = useState(() => Object.keys(localStorage).filter(key => key.startsWith(prefix))
     .map(key => readSaved(key.slice(prefix.length))).filter((item): item is Workspace => Boolean(item)))
@@ -68,6 +96,18 @@ export function WeddingWorkspace() {
       window.removeEventListener('focus', refreshCloud)
     }
   }, [busy, cloudRevision, connected, step, syncedWedding, wedding])
+
+  useEffect(() => {
+    if (!connected || !workspaceId || sessionStorage.getItem('baraat.cloudWedding') !== workspaceId) return
+    let active = true
+    cloudWorkspace(workspaceId).then(next => {
+      if (!active) return
+      setWedding(next.wedding); setSyncedWedding(next.wedding); setCloudRevision(next.revision); setStep(4)
+      if (role === 'Driver') setActor(next.wedding.cabs[0]?.id ?? '')
+      if (role === 'Guest') setActor(next.wedding.families[0]?.id ?? '')
+    }).catch(error => {if (active) {setConnected(false);setMessage(error.message)}})
+    return () => {active = false}
+  }, [workspaceId,role,connected])
 
   function selectStep(value: number) { setEdit(''); setStep(value) }
 
@@ -119,8 +159,10 @@ export function WeddingWorkspace() {
       }
       const next = connected ? await cloudWorkspace(wedding.id, {wedding, revision: cloudRevision})
         : await navigator.locks.request(prefix + wedding.id, saveLocal)
-      if (connected) {setCloudRevision(next.revision); setSyncedWedding(wedding)}
+      if (connected) {sessionStorage.setItem("baraat.cloudWedding",wedding.id);setCloudRevision(next.revision); setSyncedWedding(wedding)}
       else setSaved(next)
+      localStorage.setItem("baraat.active", wedding.id)
+      dispatchEvent(new Event("wedding-selected"))
       history.replaceState({}, '', `/workspace?wedding=${wedding.id}`)
       setMessage(`Revision ${next.revision} saved ${connected ? 'to AWS' : 'on this browser'}.`)
     } catch (error) { setMessage((error as Error).message) }
@@ -131,7 +173,7 @@ export function WeddingWorkspace() {
     setBusy(true)
     try {
       const next = await cloudWorkspace(wedding.id)
-      setWedding(next.wedding); setSyncedWedding(next.wedding); setCloudRevision(next.revision); selectStep(4)
+      sessionStorage.setItem("baraat.cloudWedding",wedding.id); setWedding(next.wedding); setSyncedWedding(next.wedding); setCloudRevision(next.revision); selectStep(4)
       setMessage(`Cloud revision ${next.revision} loaded.`)
     } catch (error) { setMessage((error as Error).message) }
     finally { setBusy(false) }
@@ -171,20 +213,21 @@ export function WeddingWorkspace() {
   return <main className="app-main wedding-site builder">
     <p className="eyebrow">{connected ? 'Connected workspace' : 'Browser workspace'} · India Standard Time</p>
     <h1>{wedding.name || 'Create your wedding'}</h1>
-    {existing.length > 0 && <nav className="wedding-actions" aria-label="Saved browser weddings">
+    {!role && existing.length > 0 && <nav className="wedding-actions" aria-label="Saved browser weddings">
       {existing.map(item => <a className="wedding-button outline" key={item.wedding.id} href={`/workspace?wedding=${item.wedding.id}`}>{item.wedding.name}</a>)}
       <a className="wedding-button outline" href="/workspace">New wedding</a>
     </nav>}
-    <nav className="builder-steps" aria-label="Setup steps">
+    {!role && <nav className="builder-steps" aria-label="Setup steps">
       {steps.map((label, index) => <button key={label} type="button" className={index === step ? '' : 'secondary'}
         aria-current={index === step ? 'step' : undefined} disabled={index > 0 && !wedding.name} onClick={() => selectStep(index)}>{label}</button>)}
-    </nav>
-    {step < 4 && <section className="builder-panel">
+    </nav>}
+    {!role && step < 4 && <section className="builder-panel">
       <h2>{steps[step]}</h2>
-      {step > 0 && <ul className="builder-rows">{rows.map(item => <li key={item.id}><strong>{item.name}</strong>
-        <button type="button" className="secondary" onClick={() => setEdit(item.id)}>Edit</button>
-        <button type="button" className="secondary" aria-label={`Remove ${item.name}`}
-          onClick={() => {setWedding({...wedding, [key]: rows.filter(row => row.id !== item.id)}); setEdit('')}}>Remove</button></li>)}</ul>}
+      {step > 0 && rows.length > 0 && <div className="entries-scroll"><table className="entries"><caption>{steps[step]} � {rows.length} saved entries</caption>
+        <thead><tr>{(step === 1 ? ['Vehicle','Driver','Seats / bags','Available (IST)','Accessible'] : step === 2 ? ['Family','Service','Arrival (IST)','Gate','People / bags','Wait cap','Assistance'] : ['Coordinator','Post','Phone']).map(h => <th key={h}>{h}</th>)}<th>Actions</th></tr></thead>
+        <tbody>{rows.map(item => <tr key={item.id}>{('driver' in item ? [item.name,item.driver,item.seats+' / '+item.bags,item.available.replace('T',' '),item.accessible?'Yes':'No'] :
+          'people' in item ? [item.name,item.mode+' '+item.service,item.arrival.replace('T',' '),item.gate,item.people+' / '+item.bags,item.wait+' min',[item.priority?'Priority':'',item.accessible?'Wheelchair':''].filter(Boolean).join(', ') || 'Standard'] :
+          [item.name,item.post,item.phone]).map((cell,i) => <td key={i}>{cell}</td>)}<td><button className="secondary" onClick={() => setEdit(item.id)}>Edit</button> <button className="secondary" onClick={() => {setWedding({...wedding,[key]:rows.filter(row => row.id !== item.id)});setEdit('')}}>Remove</button></td></tr>)}</tbody></table></div>}
       <form key={`${step}:${edit}`} onSubmit={submit} className="builder-form">
         {step === 0 && <>
           <Field label="Wedding name" name="name" value={wedding.name}/><Field label="City" name="city" value={wedding.city}/>
@@ -222,14 +265,15 @@ export function WeddingWorkspace() {
         </div>
       </form>
     </section>}
+    {role && step < 4 && <p>Load this wedding through AWS workspace access below or select a saved wedding.</p>}
     {step === 4 && <section className="builder-panel">
-      <div className="wedding-actions"><h2>Pickup itinerary</h2><button disabled={!ready || busy} onClick={save}>{connected ? 'Save to AWS' : 'Save wedding'}</button></div>
+      <div className="wedding-actions"><h2>{role ? ({Coordinator:"Pickup timeline",Driver:"Driver assignments",Guest:"Family pickup",Arrivals:"Train and flight arrivals"}[role]) : "Pickup itinerary"}</h2>{!role && <button disabled={!ready || busy} onClick={save}>{connected ? 'Save to AWS' : 'Save wedding'}</button>}</div>
       <p>Uses your drive times, 10 minutes for guests to reach the gate, and a return trip before each cab can pick up again.</p>
       {!ready && <p>Add wedding details, a cab and a family to generate a schedule.</p>}
       <div className="wedding-actions">
-        <label>View as <select value={view} onChange={event => {setView(event.target.value); setActor(''); setShareLink('')}}>
+        {!role && <label>View as <select value={view} onChange={event => {setView(event.target.value); setActor(''); setShareLink('')}}>
           <option>Coordinator</option><option>Driver</option><option>Guest</option><option>Arrivals</option>
-        </select></label>
+        </select></label>}
         {(view === 'Driver' || view === 'Guest') && <label>{view === 'Driver' ? 'Vehicle' : 'Family'} <select aria-label={view === 'Driver' ? 'Vehicle' : 'Family'} value={actor} onChange={event => {setActor(event.target.value); setShareLink('')}}>
           <option value="">Select…</option>{(view === 'Driver' ? wedding.cabs : wedding.families).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select></label>}
@@ -246,13 +290,26 @@ export function WeddingWorkspace() {
       {view === 'Coordinator' && unassigned.length > 0 && <p className="unassigned"><strong>Needs review</strong> · {unassigned.map(item => item.name).join(', ')}. Check vehicle capacity, accessibility, availability or wait limits.</p>}
       {view === 'Arrivals' && <ul className="arrival-list">{[...new Map(wedding.families.map(item =>
         [JSON.stringify([item.mode, item.service, item.arrival]), item])).values()].map(item => <li key={item.id}>
-          <strong>{item.service}</strong> · {item.mode === 'Train' ? wedding.station : wedding.airport} · {pickupTime(new Date(item.arrival + '+05:30').getTime())} · Scheduled
+          <strong>{item.mode} � {item.service}</strong> · {item.mode === 'Train' ? wedding.station : wedding.airport} · {pickupTime(new Date(item.arrival + '+05:30').getTime())} · Scheduled
+          <p>{item.mode === 'Train' ? 'RailRadar' : 'Aviationstack'} {(connected || import.meta.env.DEV) && <button className="secondary" onClick={() => checkArrival(item)}>Check live status</button>}</p>
+          <span role="status">{feedNote['baraat.feed:'+wedding.id+':'+item.id] || localStorage.getItem('baraat.feed:'+wedding.id+':'+item.id+':'+item.service+item.arrival+(item.mode === 'Train' ? wedding.station : wedding.airport))}</span>
         </li>)}</ul>}
       {view !== 'Arrivals' && <div className="workspace-runs">{visible.map(run => <article key={`${run.cab}:${run.at}`}>
         <h3>{wedding.cabs.find(item => item.id === run.cab)?.name}</h3>
         <p>{pickupTime(run.at)} · {run.mode === 'Train' ? wedding.station : wedding.airport}, {run.gate} → {wedding.hotel}</p>
         <p>Venue ETA {pickupTime(run.drop)}</p>
         <p>{wedding.families.filter(item => (view !== 'Guest' || item.id === actor) && run.families.includes(item.id)).map(item => item.name).join(', ')}</p>
+        {!connected && (() => {
+          const key = ['baraat.journey',wedding.id,run.cab,run.at,...run.families].join(':')
+          const state = Number(localStorage.getItem(key) || 0)
+          return <div><strong>{['Pickup scheduled','Driver on the way','Driver at the gate','Pickup complete'][state]}</strong>
+            {view === 'Driver' && state < 3 && <button className="secondary" onClick={() => {
+              localStorage.setItem(key,String(Math.max(state+1,Number(localStorage.getItem(key) || 0))))
+              refreshJourneys(n => n + 1)
+            }}>{['Leave for pickup','Confirm arrival at gate','Confirm pickup'][state]}</button>}
+            {view === 'Guest' && state === 2 && <p>Meet your driver at {run.gate}.</p>}
+          </div>
+        })()}
       </article>)}</div>}
       {view === 'Coordinator' && wedding.desks.length > 0 && <ul className="arrival-list">{wedding.desks.map(item =>
         <li key={item.id}>{item.name} · {item.post} · {item.phone}</li>)}</ul>}

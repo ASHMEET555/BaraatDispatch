@@ -75,6 +75,27 @@ try {
     await page.setViewportSize({width, height})
     await noOverflow()
   }
+  for (const role of ['Coordinator','Driver','Guest','Arrivals']) {
+    await page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:role,exact:true}).click()
+    await expect(page.getByRole('heading',{name:'Mehta Reception'})).toBeVisible()
+    await expect(page.locator('main')).not.toContainText('Wedding 101')
+    if (role === 'Driver') {
+      await page.getByRole('button',{name:'Leave for pickup'}).click()
+      await page.getByRole('button',{name:'Confirm arrival at gate'}).click()
+    }
+    if (role === 'Guest') await expect(page.locator('main')).toContainText('Meet your driver at Gate 4')
+    if (role === 'Arrivals') {
+      await page.route('**/__workspace_arrival?**', async route => {
+        const params = new URL(route.request().url()).searchParams
+        expect(params.get('number')).toBe('12919')
+        expect(params.get('hub')).toBe('NDLS')
+        await route.fulfill({json:{message:'Delayed',checked:'2026-12-20T05:10:00+05:30'}})
+      })
+      await page.getByRole('button',{name:'Check live status'}).click()
+      await expect(page.getByRole('status').filter({hasText:'Delayed'})).toBeVisible()
+    }
+    await noOverflow()
+  }
   expect(failures).toEqual([])
   console.log('Workspace smoke passed at 360, 390 and 1280 px.')
 } finally {

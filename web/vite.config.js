@@ -37,6 +37,29 @@ export default defineConfig({
           return send(error.code === 'ENOENT' ? 404 : 503, '{}')
         }
       })
+      const cache = new Map()
+      let checking = false
+      server.middlewares.use('/__workspace_arrival', (req,res) => {
+        const send = (status, data) => { res.writeHead(status, {'Content-Type':'application/json','Cache-Control':'no-store'}); res.end(JSON.stringify(data)) }
+        if (req.method !== 'POST' || req.headers.origin !== 'http://' + req.headers.host ||
+            !['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress) ||
+            !/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host)) return send(403,{})
+        const q = new URL(req.url,'http://localhost').searchParams
+        const args = ['mode','number','date','hub'].map(k => q.get(k) ?? '')
+        if (!['Train','Flight'].includes(args[0]) || !/^[A-Z0-9]{2,10}$/.test(args[1]) ||
+            !/^\d{4}-\d{2}-\d{2}$/.test(args[2]) || !/^[A-Z]{2,5}$/.test(args[3])) return send(400,{message:'Enter a valid destination code.'})
+        const key = args.join('|')
+        const cached = cache.get(key)
+        if (cached && Date.now()-cached.at < 900000) return send(200,cached.data)
+        if (checking) return send(429,{message:'A lookup is already running.'})
+        checking = true
+        execFile('python',[fileURLToPath(new URL('./server/workspace-arrival.py',import.meta.url)), ...args],{timeout:18000},(error,stdout) => {
+          checking = false
+          let data = {message:'Provider unavailable. Scheduled time retained.'}
+          if (!error) { try { data = JSON.parse(stdout) } catch {} }
+          cache.set(key,{at:Date.now(),data}); send(200,data)
+        })
+      })
       let busy = false
       server.middlewares.use('/__dispatch_fixture', (req, res) => {
         const send = (status, body) => {

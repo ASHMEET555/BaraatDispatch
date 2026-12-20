@@ -197,6 +197,8 @@ Resources:
     Properties:
       FunctionName: !Sub baraat-dispatch-api-${StageName}
       CodeUri: src/api/
+      Layers:
+        - !Ref SharedPackagesLayer
       Handler: app.lambda_handler
       Description: C2 API Gateway handlers for coordinator and scoped people routes
       Environment:
@@ -231,6 +233,14 @@ Resources:
           Properties:
             ApiId: !Ref DispatchHttpApi
             Path: /v1/weddings/{id}/imports
+            Method: POST
+            Auth:
+              Authorizer: CognitoJwtAuthorizer
+        CheckWorkspaceArrival:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref DispatchHttpApi
+            Path: /v1/weddings/{id}/arrival-check
             Method: POST
             Auth:
               Authorizer: CognitoJwtAuthorizer

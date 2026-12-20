@@ -114,3 +114,14 @@ a:focus-visible, summary:focus-visible, select:focus-visible { outline: 2px soli
 }
 
 .app-header nav a { display:inline-flex; align-items:center; min-height:44px; }
+
+.entries-scroll { overflow-x:auto; margin-block:1rem; }
+.entries { border-collapse:collapse; width:100%; background:var(--canvas); }
+.entries caption { text-align:left; font-weight:650; color:var(--clay); padding:.65rem; }
+.entries th,.entries td { padding:.7rem; text-align:left; border-bottom:1px solid var(--border); }
+.entries th { color:#fff; background:#14283f; }
+.workspace-runs article { background:linear-gradient(145deg,#fffdf7,#f4f1e4); border-top:4px solid var(--cobalt); animation:hero-enter .28s ease-out; }
+.workspace-runs article:nth-child(even) { border-top-color:var(--clay); }
+.workspace-runs h3 { color:#2026a2; font-size:1.25rem; }
+.arrival-list li { padding:.8rem; margin:.4rem 0; background:#edf3ee; border-left:4px solid var(--green); list-style:none; }
+@media(prefers-reduced-motion:reduce){.workspace-runs article { animation:none; }}
