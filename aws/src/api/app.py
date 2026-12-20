@@ -226,6 +226,8 @@ def _handle_me_pickup(table: Any, session: dict[str, Any], trace_id: str) -> dic
     if role == "guest":
         my_group = next((i for i in items if i.get("SK") == f"GROUP#{actor_id}"), None)
         my_run = next((r for r in runs if actor_id in r.get("groupIds", [])), None)
+        if my_run:
+            my_run = {**my_run, "groupIds": [actor_id]}
         return _resp(
             200,
             {
