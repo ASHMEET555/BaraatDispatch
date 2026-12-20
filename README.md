@@ -58,3 +58,25 @@ python web/server/capture-arrivals.py
 ```
 
 The capture uses the existing RailRadar and Aviationstack adapters. Open **Arrivals** in the dev server to see the saved results and capture time. Refreshing the page reads the saved snapshot. Wedding 101 simulations are still shown in a separate section and use their own fixture data.
+
+## Custom wedding workspace
+
+Open the site root for the interactive landing page. **Explore Wedding 101** starts the guided rehearsal at /coordinator. **Create your wedding** opens the builder at /workspace. Add a fleet, families and coordinator desks, then generate and save the itinerary. Browser saves are visible across tabs on the same origin. Coordinator, Driver, Guest and Arrivals inside the workspace are planning projections. Guest Warm Wait stays in effect until a driver confirms arrival through an operational workflow.
+
+The itinerary takes scheduled arrivals in IST, adds ten minutes to reach the gate, and respects passenger seats, bag slots, accessible vehicles, departure windows and estimated round-trip travel time. It pools compatible families when capacity allows and lists unresolved families for coordinator review. Arrivals are based on the coordinator's schedule.
+
+For connected workspaces, build the web app with the SAM outputs ApiBaseUrl, CognitoClientId and AwsRegion as VITE_API_BASE_URL, VITE_COGNITO_CLIENT_ID and VITE_AWS_REGION. The SAM stack must include this branch's workspace routes and allow the Amplify origin. A coordinator signs in with an existing Cognito account that has a permanent password. Save to AWS persists the workspace to DynamoDB. To open it on another device, use the saved workspace URL, sign in with the owning account and load the latest cloud revision. A coordinator can generate one-hour, read-only pickup links scoped to an individual driver or family after saving. Send these links only to the intended recipient.
+
+## Arrival intelligence and road map
+
+Open a saved wedding and use **View as → Arrivals** or **Map**. Use destination codes in parentheses, such as Jaipur Junction (JP) or Jaipur Airport (JAI). Supply the operating date when it differs from the destination arrival date, especially for overnight trains. Provider checks run on demand and present a timestamped observation for coordinator review. Applying an observation or saving a manual change updates the workspace revision and recalculates pickup projections, including scoped role links on refresh. Cancelled and diverted journeys wait for coordinator review. Apply an override after confirming the replacement pickup details.
+
+For local provider lookups set TRAIN_API_KEY and FLIGHT_API_KEY in the ignored root .env. AWS uses the existing SSM parameters. Both lookup environments count attempts, cache shared identities, and suppress repeated checks for 15 minutes. The monthly counters apply to this feature and this environment. Keep the legacy poller disabled while sharing limited provider keys.
+
+In Map, enter the coordinates for your station, airport and venue. Choose a hub, pickup and travel direction, then request a road route. The default New Delhi / The Ashok corridors were captured from OSRM and are bundled. Live road lookups and OpenStreetMap tiles require connectivity. Estimated route playback follows road geometry. The opt-in location button displays the current browser's last reading on that device. It does not publish it to other people.
+
+References: https://project-osrm.org/docs/v5.24.0/api/ , https://leafletjs.com/reference.html , https://operations.osmfoundation.org/policies/tiles/
+
+## Presentation entry points
+
+The landing page links directly to Map, Arrivals and the pickup board before setup. Ananya & Aryan is a prefilled Delhi workspace stored in the browser when opened. Existing custom weddings remain in the same browser profile and origin. The local capture is served from the ignored .env.arrivals.json file, and matches journeys by provider mode, service, operating date and destination. A saved capture is timestamped and labeled separately from a new live check.

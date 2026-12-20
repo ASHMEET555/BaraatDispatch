@@ -37,6 +37,22 @@ export default defineConfig({
           return send(error.code === 'ENOENT' ? 404 : 503, '{}')
         }
       })
+      server.middlewares.use('/__workspace_arrival', (req, res) => {
+        const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress)
+        const host = /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(req.headers.host ?? '')
+        if (!local || !host || req.method !== 'POST' || req.headers.origin !== 'http://' + req.headers.host) {
+          res.writeHead(403).end()
+          return
+        }
+        const query = new URL(req.url, 'http://localhost').searchParams
+        const args = ['mode','service','date','hub'].map(key => query.get(key) ?? '')
+        if (args.some(value => value.length > 12)) {res.writeHead(400).end();return}
+        const lookup = fileURLToPath(new URL('./server/check-workspace-arrival.py',import.meta.url))
+        execFile('python',[lookup,...args],{timeout:12000,maxBuffer:16384},(error,stdout)=>{
+          res.writeHead(error ? 503 : 200,{'Content-Type':'application/json','Cache-Control':'no-store'})
+          res.end(error ? '{"message":"Provider lookup unavailable."}' : stdout)
+        })
+      })
       let busy = false
       server.middlewares.use('/__dispatch_fixture', (req, res) => {
         const send = (status, body) => {
