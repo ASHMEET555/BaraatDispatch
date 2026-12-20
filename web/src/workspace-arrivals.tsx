@@ -1,4 +1,4 @@
-import {useState, type FormEvent} from 'react'
+import {useEffect, useState, type FormEvent} from 'react'
 import {workspaceAction} from './wedding-api'
 import {indianTime, journeyKey, pickupTime, type ChangeKind, type Family, type Wedding} from './wedding-plan'
 
@@ -30,6 +30,18 @@ function Journey({identity, wedding, families, connected, update}: {
   const current = wedding.disruptions?.[identity]
   const [kind,setKind] = useState<ChangeKind>('Delay')
   const [mode,service,date,hub] = identity.split('|')
+  useEffect(() => {
+    if (!import.meta.env.DEV) return
+    const controller = new AbortController()
+    fetch('/__arrival_snapshot',{signal:controller.signal,cache:'no-store'}).then(async response=>{
+      if (!response.ok) return
+      const snapshot = await response.json()
+      const row = snapshot.feeds?.map((item: {mode:string; observation: unknown})=>item.mode === mode.toUpperCase() ? item.observation : null)
+        .find((item: {serviceNumber:string;serviceDate:string;destination:string} | null)=>item?.serviceNumber===service && item.serviceDate===date && item.destination===hub)
+      if (row) setFeed(existing=>existing ?? {source:'Saved provider observation',message:'',observation:{status:row.status,checked:row.observedAt ?? snapshot.capturedAt,eta:row.estimatedAt ?? null}})
+    }).catch(()=>{})
+    return ()=>controller.abort()
+  }, [mode,service,date,hub])
   async function check() {
     setBusy(true)
     try {

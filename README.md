@@ -76,3 +76,7 @@ For local provider lookups set TRAIN_API_KEY and FLIGHT_API_KEY in the ignored r
 In Map, enter the coordinates for your station, airport and venue. Choose a hub, pickup and travel direction, then request a road route. The default New Delhi / The Ashok corridors were captured from OSRM and are bundled. Live road lookups and OpenStreetMap tiles require connectivity. Estimated route playback follows road geometry. The opt-in location button displays the current browser's last reading on that device. It does not publish it to other people.
 
 References: https://project-osrm.org/docs/v5.24.0/api/ , https://leafletjs.com/reference.html , https://operations.osmfoundation.org/policies/tiles/
+
+## Presentation entry points
+
+The landing page links directly to Map, Arrivals and the pickup board before setup. Ananya & Aryan is a prefilled Delhi workspace stored in the browser when opened. Existing custom weddings remain in the same browser profile and origin. The local capture is served from the ignored .env.arrivals.json file, and matches journeys by provider mode, service, operating date and destination. A saved capture is timestamped and labeled separately from a new live check.

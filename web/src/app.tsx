@@ -1,58 +1,49 @@
-import {useState} from 'react'
 import {Landing} from './landing'
 import {SharedPickup} from './shared-pickup'
 import {WeddingWorkspace} from './wedding-workspace'
-import { DriverPage, GuestPage, defaultMockPeopleClient } from './people'
-import { ArrivalsPage } from './arrivals-page'
-import { DemoBoard } from './demo-board'
-import { PlannerPreview } from './shell'
+import {DriverPage, GuestPage, defaultMockPeopleClient} from './people'
+import {DemoBoard} from './demo-board'
+import {ArrivalsPage} from './arrivals-page'
+import {PlannerPreview} from './shell'
+import {openShowcase, savedWeddings, savedWorkspace, showcaseId} from './workspace-directory'
 import fixture from '../../contracts/v1/wedding-101.json'
 
-const routes = [
-  ['/coordinator', 'Coordinator'],
-  ['/driver', 'Driver'],
-  ['/guest', 'Guest'],
-  ['/health', 'Arrivals'],
-  ['/simulator', 'Planner replay'],
-] as const
+const roles = {'/coordinator':'Coordinator','/driver':'Driver','/guest':'Guest','/health':'Arrivals','/map':'Map'} as const
+const routes = [...Object.entries(roles), ['/simulator','Planning Lab']]
 
 export function App() {
-  const path = window.location.pathname.replace(/\/+$/, '') || '/'
-  const [guide, setGuide] = useState(path === '/coordinator' && new URLSearchParams(location.search).has('guide'))
+  const path = location.pathname.replace(/\/+$/, '') || '/'
+  const params = new URLSearchParams(location.search)
+  const id = params.get('wedding')
+  const rehearsal = import.meta.env.DEV && params.has('rehearsal')
   if (path === '/pickup') return <SharedPickup />
-  const transport = defaultMockPeopleClient
-
-  // Driver and guest sessions mount directly, independently of the coordinator.
-  const page = (() => {
-    switch (path) {
-      case '/': return <Landing />
-      case '/workspace': return <WeddingWorkspace />
-      case '/coordinator': return <>{guide && <aside className="app-main demo-guide">
-        <div><strong>Explore Wedding 101</strong><ol><li>Apply the 45-minute fog delay.</li><li>See which family moves on the timeline.</li><li>Open <a href="/driver">Driver</a> and <a href="/guest">Guest Warm Wait</a> to see the pickup from each side.</li></ol></div>
-        <button className="secondary" onClick={() => setGuide(false)}>Dismiss guide</button>
-      </aside>}<DemoBoard transport={transport} /></>
-      case '/driver': return <DriverPage transport={transport} />
-      case '/guest': return <GuestPage transport={transport} />
-      case '/health': return <ArrivalsPage transport={transport} />
-      case '/simulator': return <PlannerPreview board={fixture} />
-      default: return <main className="app-main"><h1>Page not found</h1><a href="/">Back to home</a></main>
-    }
-  })()
-
+  const saved = savedWeddings()
+  const remembered = localStorage.getItem('baraat.activeWedding')
+  // Keep a stable URL for each wedding, including when multiple profiles are saved.
+  const active = id || (remembered && savedWorkspace(remembered) ? remembered : saved[0]?.wedding.id) || showcaseId
+  const role = roles[path as keyof typeof roles]
+  const workspace = path === '/workspace' || Boolean(role)
+  const selected = path === '/workspace' ? id ?? '' : active
+  if (workspace && selected === showcaseId) openShowcase()
+  const link = (url: string, weddingId=active) => url+'?wedding='+encodeURIComponent(weddingId)
   return <>
-    <header className="app-header">
-      <div className="app-frame">
-        <div className="app-brand">
-          <a href="/">BaraatDispatch</a>
-
-        </div>
-        <nav aria-label="Main navigation">
-          <a href="/workspace" aria-current={path === '/workspace' ? 'page' : undefined}>Your wedding</a>
-          {routes.map(([href, label]) => <a key={href} href={href}
-            aria-current={href === path ? 'page' : undefined}>{label}</a>)}
-        </nav>
+    <header className="app-header"><div className="app-frame product-nav">
+      <div className="app-brand"><a href="/">BaraatDispatch</a>
+        <a className="wedding-button outline" href={link('/workspace')}>Open wedding</a>
       </div>
-    </header>
-    {page}
+      <nav aria-label="Main navigation">
+        <a href={link('/workspace')} aria-current={path === '/workspace' ? 'page' : undefined}>Your wedding</a>
+        {routes.map(([url,label])=><a key={url} href={link(url)} aria-current={url===path?'page':undefined}>{label}</a>)}
+      </nav>
+    </div></header>
+    {rehearsal && role && role !== 'Map' ? ({
+      Coordinator:<DemoBoard transport={defaultMockPeopleClient}/>,
+      Driver:<DriverPage transport={defaultMockPeopleClient}/>,
+      Guest:<GuestPage transport={defaultMockPeopleClient}/>,
+      Arrivals:<ArrivalsPage transport={defaultMockPeopleClient}/>,
+    }[role]) : path === '/' ? <Landing active={active} saved={saved}/>
+      : workspace ? <WeddingWorkspace key={selected+path} workspaceId={selected} initialView={role} pinned={Boolean(role)}/>
+      : path === '/simulator' ? <><aside className="app-main product-intro"><h2>Compare pickup plans</h2><p>Choose a disruption to see which families move, which cab commitments stay fixed, and which pickups need attention. This planning exercise uses Wedding 101.</p></aside><PlannerPreview board={fixture}/></>
+      : <main className="app-main"><h1>Page not found</h1><a href="/">Back to home</a></main>}
   </>
 }

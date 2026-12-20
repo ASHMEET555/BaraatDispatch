@@ -21,9 +21,19 @@ function Field({label, name, value = '', type = 'text', min, max}: {
     maxLength={type === 'tel' ? 30 : 100} /></label>
 }
 
-export function WeddingWorkspace() {
-  const [saved, setSaved] = useState<Workspace | null>(() => readSaved(storageId))
-  const [wedding, setWedding] = useState(() => saved?.wedding ?? {...newWedding(), ...(storageId ? {id: storageId} : {})})
+const pageIntro: Record<string,[string,string]> = {
+  Coordinator:['Pickup operations','Review cab assignments, pickup times and families who still need a ride.'],
+  Driver:['Driver assignments','Choose a vehicle to see its pickup times, meeting points and passenger roster.'],
+  Guest:['Family pickup','Choose a family to see their cab and meeting point. Wait indoors until your pickup is confirmed.'],
+  Arrivals:['Train and flight arrivals','Review journeys by service and destination. Check RailRadar or Aviationstack on demand, then review any timing change before applying it. Repeat checks reuse the server result for 15 minutes.'],
+  Map:['Pickup road map','See the actual roads between the pickup hub and venue, with driving distance and estimated duration.'],
+}
+export function WeddingWorkspace({workspaceId = storageId, initialView = 'Coordinator', pinned = false}: {workspaceId?:string;initialView?:string;pinned?:boolean} = {}) {
+  const [saved, setSaved] = useState<Workspace | null>(() => readSaved(workspaceId))
+  const [wedding, setWedding] = useState(() => saved?.wedding ?? {...newWedding(), ...(workspaceId ? {id: workspaceId} : {})})
+  useEffect(() => {
+    if (workspaceId && saved) localStorage.setItem('baraat.activeWedding',workspaceId)
+  }, [workspaceId,saved])
   const [step, setStep] = useState(saved ? 4 : 0)
   const [edit, setEdit] = useState('')
   const [message, setMessage] = useState('')
@@ -31,8 +41,8 @@ export function WeddingWorkspace() {
   const [cloudRevision, setCloudRevision] = useState(0)
   const [syncedWedding, setSyncedWedding] = useState<Wedding>()
   const [busy, setBusy] = useState(false)
-  const [view, setView] = useState('Coordinator')
-  const [actor, setActor] = useState('')
+  const [view, setView] = useState(initialView)
+  const [actor, setActor] = useState(initialView === 'Driver' ? wedding.cabs[0]?.id ?? '' : initialView === 'Guest' ? wedding.families[0]?.id ?? '' : '')
   const [shareLink, setShareLink] = useState('')
   const [existing] = useState(() => Object.keys(localStorage).filter(key => key.startsWith(prefix))
     .map(key => readSaved(key.slice(prefix.length))).filter((item): item is Workspace => Boolean(item)))
@@ -124,7 +134,8 @@ export function WeddingWorkspace() {
     if (connected) {setCloudRevision(next.revision);setSyncedWedding(next.wedding)}
     else setSaved(next)
     setWedding(next.wedding)
-    history.replaceState({}, '', '/workspace?wedding='+candidate.id)
+    localStorage.setItem('baraat.activeWedding',candidate.id)
+    history.replaceState({}, '', location.pathname+'?wedding='+candidate.id)
     return next
   }
 
@@ -187,14 +198,16 @@ export function WeddingWorkspace() {
   return <main className="app-main wedding-site builder">
     <p className="eyebrow">{connected ? 'Connected workspace' : 'Browser workspace'} · India Standard Time</p>
     <h1>{wedding.name || 'Create your wedding'}</h1>
-    {existing.length > 0 && <nav className="wedding-actions" aria-label="Saved browser weddings">
+    {pinned && <div className="product-intro"><h2>{pageIntro[view][0]}</h2><p>{pageIntro[view][1]}</p>
+      <a href={'/workspace?wedding='+encodeURIComponent(wedding.id)}>Edit wedding and schedule</a></div>}
+    {!pinned && existing.length > 0 && <nav className="wedding-actions" aria-label="Saved browser weddings">
       {existing.map(item => <a className="wedding-button outline" key={item.wedding.id} href={`/workspace?wedding=${item.wedding.id}`}>{item.wedding.name}</a>)}
       <a className="wedding-button outline" href="/workspace">New wedding</a>
     </nav>}
-    <nav className="builder-steps" aria-label="Setup steps">
+    {!pinned && <nav className="builder-steps" aria-label="Setup steps">
       {steps.map((label, index) => <button key={label} type="button" className={index === step ? '' : 'secondary'}
         aria-current={index === step ? 'step' : undefined} disabled={index > 0 && !wedding.name} onClick={() => selectStep(index)}>{label}</button>)}
-    </nav>
+    </nav>}
     {step < 4 && <section className="builder-panel">
       <h2>{steps[step]}</h2>
       {step > 0 && rows.length > 0 && <div className="entries-scroll"><table className="entries"><caption>{steps[step]} · {rows.length} saved entries</caption>
@@ -241,13 +254,13 @@ export function WeddingWorkspace() {
       </form>
     </section>}
     {step === 4 && <section className="builder-panel">
-      <div className="wedding-actions"><h2>Pickup itinerary</h2><button disabled={!ready || busy} onClick={save}>{connected ? 'Save to AWS' : 'Save wedding'}</button></div>
+      <div className="wedding-actions"><h2>{pinned ? (view === "Map" ? "Road routes" : view === "Arrivals" ? "Arrival groups" : "Pickup itinerary") : "Pickup itinerary"}</h2>{!pinned && <button disabled={!ready || busy} onClick={save}>{connected ? 'Save to AWS' : 'Save wedding'}</button>}</div>
       <p>Uses your drive times, 10 minutes for guests to reach the gate, and a return trip before each cab can pick up again.</p>
       {!ready && <p>Add wedding details, a cab and a family to generate a schedule.</p>}
       <div className="wedding-actions">
-        <label>View as <select value={view} onChange={event => {setView(event.target.value); setActor(''); setShareLink('')}}>
+        {!pinned && <label>View as <select value={view} onChange={event => {setView(event.target.value); setActor(''); setShareLink('')}}>
           <option>Coordinator</option><option>Driver</option><option>Guest</option><option>Arrivals</option><option>Map</option>
-        </select></label>
+        </select></label>}
         {(view === 'Driver' || view === 'Guest') && <label>{view === 'Driver' ? 'Vehicle' : 'Family'} <select aria-label={view === 'Driver' ? 'Vehicle' : 'Family'} value={actor} onChange={event => {setActor(event.target.value); setShareLink('')}}>
           <option value="">Select…</option>{(view === 'Driver' ? wedding.cabs : wedding.families).map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select></label>}
@@ -263,7 +276,7 @@ export function WeddingWorkspace() {
       {view === 'Guest' && actor && <p>Warm Wait · Stay indoors until your driver confirms arrival. These times are planned.</p>}
       {view === 'Coordinator' && unassigned.length > 0 && <p className="unassigned"><strong>Needs review</strong> · {unassigned.map(item => item.name).join(', ')}. Check vehicle capacity, accessibility, availability or wait limits.</p>}
       {view === 'Arrivals' && <WorkspaceArrivals wedding={wedding} connected={connected && cloudRevision > 0} update={updateOperations}/>}
-      {view === 'Map' && <Suspense fallback={<p>Loading map…</p>}><WorkspaceMap wedding={wedding} connected={connected && cloudRevision > 0} update={updateOperations}/></Suspense>}
+      {view === 'Map' && <Suspense fallback={<p>Loading map…</p>}><WorkspaceMap initialRoad={pinned} wedding={wedding} connected={connected && cloudRevision > 0} update={updateOperations}/></Suspense>}
       {view === 'Guest' && actor && !visible.length && <p>Your pickup is awaiting coordinator review.</p>}
       {view !== 'Arrivals' && view !== 'Map'  && <div className="workspace-runs">{visible.map(run => <article key={`${run.cab}:${run.at}`}>
         <h3>{wedding.cabs.find(item => item.id === run.cab)?.name}</h3>

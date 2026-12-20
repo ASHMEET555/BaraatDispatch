@@ -38,12 +38,12 @@ export function PlannerPreview({board}: {board: Board}) {
 
   return <main className="app-main">
     <div className="heading">
-      <div><p className="eyebrow">Isolated fixture · Wedding {board.weddingId}</p><h1>Planner replay</h1>
+      <div><p className="eyebrow">Planning exercise · Wedding {board.weddingId}</p><h1>Planner replay</h1>
         <p>{board.origin} → {board.destination} · {time.format(start)} IST · Revision {current.revision}</p>
       </div>
     </div>
     {canReplay
-      ? <p>Run the Python allocator against a fresh fixture. Replays leave the shared people demo unchanged.</p>
+      ? <p>Each row is a cab. The cards show pickup times and families. Run a scenario to see which assignments change without altering a saved wedding.</p>
       : <p>Python replay controls are available on the local development server.</p>}
     {canReplay && <div className="sim-controls">
       <label>Simulation <select disabled={busy} value={scenario} onChange={event => setScenario(event.target.value as Scenario)}>

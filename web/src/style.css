@@ -133,3 +133,9 @@ a:focus-visible, summary:focus-visible, select:focus-visible { outline: 2px soli
 .road-panel fieldset { min-width:0; }
 .road-panel .builder-form { grid-template-columns:minmax(0,1fr); }
 @media(max-width:740px) { .road-workspace {grid-template-columns:minmax(0,1fr);} .road-panel {border-top:4px solid var(--cobalt);} }
+
+.feature-link { color:#FAF9F5; text-decoration:none; min-height:52px; flex-wrap:wrap; }
+.feature-link:hover { background:#304d70; }
+.product-intro { border-left:4px solid var(--cobalt); padding:.5rem 1rem; margin-block:1rem 1.5rem; }
+.product-intro h2 { font:400 clamp(1.4rem,3vw,2rem) Georgia,serif; margin:0; }
+.product-nav a[aria-current="page"] { background:#eeeefe; border-radius:.35rem .35rem 0 0; }

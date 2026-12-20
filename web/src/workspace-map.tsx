@@ -54,14 +54,20 @@ async function roadFor(wedding: Wedding, from: Hub, to: Hub, connected: boolean)
   return road
 }
 
-export function WorkspaceMap({wedding, connected, update}: {wedding: Wedding; connected: boolean; update:(next:Wedding)=>Promise<void>}) {
+export function WorkspaceMap({wedding, connected, update, initialRoad}: {initialRoad?:boolean; wedding: Wedding; connected: boolean; update:(next:Wedding)=>Promise<void>}) {
   const node = useRef<HTMLDivElement>(null)
   const map = useRef<L.Map | null>(null)
   const layer = useRef<L.LayerGroup | null>(null)
   const cab = useRef<L.CircleMarker | null>(null)
   const [origin,setOrigin] = useState<Hub>('Train')
   const [leg,setLeg] = useState('To venue')
-  const [road,setRoad] = useState<Road>()
+  const [road,setRoad] = useState<Road | undefined>(() => {
+    const [a,b] = [wedding.points?.Train,wedding.points?.Hotel]
+    if (!initialRoad || !a || !b) return undefined
+    const key = [a,b].map(([lat,lon])=>lon/1e6+','+lat/1e6).join(';')
+    const bundled = (defaultRoads as Record<string,{line:number[][];meters:number;seconds:number}>)[key]
+    return bundled && {...bundled,line:bundled.line.map(([lat,lon])=>[lat,lon])}
+  })
   const [progress,setProgress] = useState(0)
   const [playing,setPlaying] = useState(false)
   const [followTime,setFollowTime] = useState(false)

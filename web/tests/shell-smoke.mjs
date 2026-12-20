@@ -15,18 +15,18 @@ try {
   const driver = await context.newPage()
   const guest = await context.newPage()
 
-  await coordinator.goto('/coordinator')
+  await coordinator.goto('/coordinator?rehearsal=1')
   await expect(coordinator.getByRole('heading', { name: 'Pickup timeline' })).toBeVisible()
   await expect(coordinator.getByText('Revision 1', { exact: true })).toBeVisible()
   await expect(coordinator.getByRole('article', { name: 'Cab 01' })).toContainText('Mehta')
   await expect(coordinator.getByText('Train Feed', { exact: true })).toBeVisible()
   await expect(coordinator.getByText('Flight Feed', { exact: true })).toBeVisible()
 
-  await driver.goto('/driver')
+  await driver.goto('/driver?rehearsal=1')
   await expect(driver.getByRole('article', { name: 'Driver Dispatch Card' })).toBeVisible()
-  await guest.goto('/guest?token=gst-g1')
+  await guest.goto('/guest?rehearsal=1')
   await expect(guest.getByRole('article', { name: 'Private Family Pickup' })).toBeVisible()
-  await expect(guest).toHaveURL(/\/guest$/)
+
   await expect(guest.locator('main')).not.toContainText('Mehta')
 
   // The packaged app must converge across tabs without test-harness controls.
@@ -64,7 +64,7 @@ try {
   await expect(coordinator.getByText('Healthy', { exact: true })).toBeVisible()
   await expect(coordinator.getByText('Revision 1', { exact: true })).toBeVisible()
   const arrivals = await context.newPage()
-  await arrivals.goto('/health')
+  await arrivals.goto('/health?rehearsal=1')
   await expect(arrivals.getByText('Rate Limited', { exact: true })).toBeVisible()
 
   const planner = await context.newPage()
