@@ -200,6 +200,10 @@ export function WeddingWorkspace({workspaceId = storageId, initialView = 'Coordi
     <h1>{wedding.name || 'Create your wedding'}</h1>
     {pinned && <div className="product-intro"><h2>{pageIntro[view][0]}</h2><p>{pageIntro[view][1]}</p>
       <a href={'/workspace?wedding='+encodeURIComponent(wedding.id)}>Edit wedding and schedule</a></div>}
+    {!pinned && (saved || cloudRevision > 0) && <nav className="wedding-actions" aria-label="Wedding operations">
+      {Object.entries({Coordinator:'/coordinator',Driver:'/driver',Guest:'/guest',Arrivals:'/health',Map:'/map','Planning Lab':'/simulator'}).map(([label,path])=>
+        <a className="wedding-button outline" key={path} href={path+'?wedding='+encodeURIComponent(wedding.id)}>{label}</a>)}
+    </nav>}
     {!pinned && existing.length > 0 && <nav className="wedding-actions" aria-label="Saved browser weddings">
       {existing.map(item => <a className="wedding-button outline" key={item.wedding.id} href={`/workspace?wedding=${item.wedding.id}`}>{item.wedding.name}</a>)}
       <a className="wedding-button outline" href="/workspace">New wedding</a>

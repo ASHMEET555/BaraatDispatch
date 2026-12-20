@@ -1,8 +1,8 @@
 import type {Workspace} from './wedding-api'
-import {showcaseId} from './workspace-directory'
+import {examples,showcaseId} from './workspace-directory'
 
 export function Landing({active,saved}: {active:string;saved:Workspace[]}) {
-  const link = (route:string,id=active)=>route+'?wedding='+encodeURIComponent(id)
+  const link = (route:string,id=active)=>id ? route+'?wedding='+encodeURIComponent(id) : route
   return <main className="wedding-site app-main">
     <section className="wedding-hero">
       <div className="hero-copy">
@@ -15,17 +15,17 @@ export function Landing({active,saved}: {active:string;saved:Workspace[]}) {
         </div>
       </div>
       <aside className="hero-board">
-        <div className="hero-board-top"><span>New Delhi</span><span>Pickup operations</span></div>
+        <div className="hero-board-top"><span>Operations pages</span></div>
         <h2>Station and airport to venue</h2>
         <a className="example-row feature-link" href={link('/map',showcaseId)}><strong>Road map</strong><small>OSRM routes and driving estimates →</small></a>
-        <a className="example-row feature-link" href={link('/health',showcaseId)}><strong>Train and flight arrivals</strong><small>RailRadar and Aviationstack →</small></a>
-        <a className="example-row feature-link" href={link('/coordinator',showcaseId)}><strong>Pickup board</strong><small>Vehicle assignments and waiting families →</small></a>
+        <a className="example-row feature-link" href={link('/health')}><strong>Train and flight arrivals</strong><small>RailRadar and Aviationstack →</small></a>
+        <a className="example-row feature-link" href={link('/coordinator')}><strong>Pickup board</strong><small>Vehicle assignments and waiting families →</small></a>
       </aside>
     </section>
     <section className="product-intro" aria-labelledby="saved-wedding-list">
       <h2 id="saved-wedding-list">Wedding workspaces</h2>
       <div className="wedding-actions">{saved.map(item=><a key={item.wedding.id} className="wedding-button outline" href={link('/coordinator',item.wedding.id)}>{item.wedding.name}</a>)}
-        {!saved.some(item=>item.wedding.id===showcaseId) && <a className="wedding-button outline" href={link('/coordinator',showcaseId)}>Ananya &amp; Aryan Wedding</a>}
+        {examples.filter(example=>!saved.some(item=>item.wedding.id===example.id)).map(example=><a key={example.id} className="wedding-button outline" href={link('/coordinator',example.id)}>{example.name}</a>)}
       </div>
     </section>
     <section className="wedding-features" aria-label="Operations pages">

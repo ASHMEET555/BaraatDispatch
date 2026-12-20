@@ -31,7 +31,28 @@ export function savedWeddings() {
   })
 }
 
-export function openShowcase() {
-  if (!savedWorkspace(showcaseId)) localStorage.setItem('baraat.wedding.'+showcaseId,JSON.stringify({wedding:showcase,revision:1}))
-  return showcaseId
+export const festivalId = 'ebd85499-23b0-4d3c-9947-5b2ba6956bd4'
+const seedId = (n:number)=>'ebd85499-23b0-4d3c-9947-'+String(n).padStart(12,'0')
+const services = ['12919','12002','12424','12302','IX2226','AI101','6E246','UK995']
+const festival: Wedding = {
+  ...showcase, id:festivalId, name:'Ishaan & Meera Wedding',
+  cabs:Array.from({length:16},(_,i)=>({
+    id:seedId(i+1),name:'Cab '+String(i+1).padStart(2,'0'),driver:'Driver '+(i+1),
+    seats:i%3===0?6:4,bags:i%3===0?6:4,accessible:i%4===0,available:'2026-12-20T04:00',
+  })),
+  families:Array.from({length:24},(_,i)=>{
+    const group=i%services.length
+    return {...arrival,id:seedId(100+i),name:'Family '+String(i+1).padStart(2,'0'),people:1,bags:i%4===0?1:0,
+      mode:group<4?'Train':'Flight',service:services[group],arrival:'2026-12-20T'+String(5+group).padStart(2,'0')+':15',
+      serviceDate:'2026-12-20',gate:group<4?'Ajmeri Gate':'T3 Arrivals',priority:i%5===0,accessible:i%8===0}
+  }),
+  desks:['Station Desk','Airport Desk','Hotel','Roaming'].map((post,i)=>({
+    id:seedId(200+i),name:['Riya','Kabir','Mansi','Vikram'][i],post,phone:'000000000'+(i+1),
+  })),
+}
+export const examples = [showcase,festival]
+
+export function openExample(id:string) {
+  const wedding=examples.find(item=>item.id===id)
+  if (wedding && !savedWorkspace(id)) localStorage.setItem('baraat.wedding.'+id,JSON.stringify({wedding,revision:1}))
 }

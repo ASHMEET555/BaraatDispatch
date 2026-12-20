@@ -68,7 +68,7 @@ try {
   await expect(arrivals.getByText('Rate Limited', { exact: true })).toBeVisible()
 
   const planner = await context.newPage()
-  await planner.goto('/simulator')
+  await planner.goto('/simulator?rehearsal=1')
   await planner.getByLabel('Simulation').selectOption('driver-first')
   await planner.getByRole('button', { name: 'Run simulation' }).click()
   await expect(planner.getByText('Mehta · Cab 01 → Cab 03', { exact: false })).toBeVisible()
