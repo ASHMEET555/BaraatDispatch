@@ -4,7 +4,9 @@
 
 BaraatDispatch gives coordinators a shared pickup schedule, drivers a vehicle-specific roster, and families a clear place to wait. It combines train and flight observations with capacity-aware planning and real driving routes.
 
-**[Open staging](https://staging.d3fh0i41stzxlu.amplifyapp.com/)** · [Features](#features) · [Quick start](#quick-start) · [Architecture](#aws-architecture) · [Verification](#verification)
+### [Visit the BaraatDispatch website →](https://staging.d3fh0i41stzxlu.amplifyapp.com/)
+
+[Features](#features) · [Quick start](#quick-start) · [Architecture](#aws-architecture) · [Verification](#verification)
 
 ![BaraatDispatch website walkthrough](docs/dispatch/BaraatDispatch_Walkthrough.gif)
 
