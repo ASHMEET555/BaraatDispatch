@@ -24,7 +24,8 @@ def reserve(table, key, expiry, now, initial=None, field="ttl"):
 
 def identity(wedding, family):
     train = family["mode"] == "Train"
-    hub = wedding["station" if train else "airport"].strip().upper()
+    default = wedding["station" if train else "airport"]
+    hub = wedding.get("hubs", {}).get(family.get("hub"), {}).get("name", default).strip().upper()
     match = re.search(r"\(([A-Z]{2,5})\)", hub)
     hub = match[1] if match else hub if re.fullmatch(r"[A-Z]{2,5}", hub) else ""
     number = re.sub(r"[\s-]+", "", family["service"]).upper()

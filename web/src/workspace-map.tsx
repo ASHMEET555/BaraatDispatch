@@ -3,10 +3,10 @@ import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import defaultRoads from './default-roads.json'
 import {workspaceAction} from './wedding-api'
-import {buildItinerary, pickupTime, type Hub, type Point, type Wedding} from './wedding-plan'
+import {buildItinerary, hubName, pickupTime, type Hub, type Point, type Wedding} from './wedding-plan'
 
 type Road = {line: Point[]; meters: number; seconds: number}
-const hubs: Hub[] = ['Train','Flight','Hotel']
+
 const degrees = ([lat,lon]: Point): L.LatLngTuple => [lat / 1e6,lon / 1e6]
 const distance = (a: Point,b: Point) => L.latLng(degrees(a)).distanceTo(degrees(b))
 
@@ -74,11 +74,12 @@ export function WorkspaceMap({wedding, connected, update, initialRoad}: {initial
   const [message,setMessage] = useState('')
   const [busy,setBusy] = useState(false)
   const [gps,setGps] = useState<{point:Point; at:number}>()
-  const titles = {Train:wedding.station, Flight:wedding.airport, Hotel:wedding.hotel}
+  const hubs = ['Train','Flight',...Object.keys(wedding.hubs ?? {}),'Hotel']
+  const titles = Object.fromEntries(hubs.map(hub=>[hub,hubName(wedding,hub)]))
   const {pickups} = buildItinerary(wedding)
   const [selected,setSelected] = useState('')
   const run = pickups.find(item=>item.cab+':'+item.at === selected)
-  const mode = run?.mode ?? origin
+  const mode = run?.hub ?? origin
   useEffect(() => {
     if (!node.current) return
     const instance = L.map(node.current).setView([22.5,79],5)
@@ -106,7 +107,7 @@ export function WorkspaceMap({wedding, connected, update, initialRoad}: {initial
       cab.current = L.circleMarker(degrees(road.line[0]),{radius:8,color:'#14283f',fillColor:'#d89532',fillOpacity:1}).addTo(group)
       map.current.fitBounds(line.getBounds(),{padding:[24,24],maxZoom:16})
     } else if (points.length) map.current.fitBounds(points,{padding:[24,24],maxZoom:14})
-  }, [road,wedding.points,wedding.station,wedding.airport,wedding.hotel,gps])
+  }, [road,wedding.points,wedding.station,wedding.airport,wedding.hotel,wedding.hubs,gps])
   useEffect(() => {if (road) cab.current?.setLatLng(alongRoad(road.line,progress/100))},[progress,road,gps])
   useEffect(() => {
     if (!playing || !road) return
@@ -162,8 +163,8 @@ export function WorkspaceMap({wedding, connected, update, initialRoad}: {initial
       <label>Scheduled pickup<select value={selected} onChange={e=>{setSelected(e.target.value);setRoad(undefined)}}>
         <option value="">Choose a hub instead</option>{pickups.map(item=><option key={item.cab+':'+item.at} value={item.cab+':'+item.at}>
           {wedding.cabs.find(c=>c.id===item.cab)?.name} · {pickupTime(item.at)}</option>)}</select></label>
-      <label>Hub<select disabled={Boolean(run)} value={mode} onChange={e=>{setOrigin(e.target.value as Hub);setRoad(undefined)}}>
-        <option value="Train">{titles.Train}</option><option value="Flight">{titles.Flight}</option></select></label>
+      <label>Hub<select aria-label="Hub" disabled={Boolean(run)} value={mode} onChange={e=>{setOrigin(e.target.value as Hub);setRoad(undefined)}}>
+        {hubs.filter(h=>h!=="Hotel").map(h=><option key={h} value={h}>{titles[h]}</option>)}</select></label>
       <label>Direction<select value={leg} onChange={e=>{setLeg(e.target.value);setRoad(undefined)}}>
         <option>To venue</option><option>To pickup hub</option></select></label>
       <button disabled={busy} onClick={load}>Show road route</button>

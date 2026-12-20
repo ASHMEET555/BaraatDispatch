@@ -35,6 +35,12 @@ export function App() {
   const choices = [...saved.map(item=>item.wedding), ...examples.filter(example=>!saved.some(item=>item.wedding.id===example.id))]
   const link = (url: string, weddingId=id) => weddingId ? url+'?wedding='+encodeURIComponent(weddingId) : url
   const overview = overviews[path]
+  const original = role && role !== 'Map' ? ({
+    Coordinator:<DemoBoard transport={defaultMockPeopleClient}/>,
+    Driver:<DriverPage transport={defaultMockPeopleClient}/>,
+    Guest:<GuestPage transport={defaultMockPeopleClient}/>,
+    Arrivals:<ArrivalsPage transport={defaultMockPeopleClient}/>,
+  }[role]) : path === '/simulator' ? <PlannerPreview board={fixture}/> : null
   return <>
     <header className="app-header"><div className="app-frame product-nav">
       <div className="app-brand"><a href="/">BaraatDispatch</a>
@@ -56,7 +62,7 @@ export function App() {
       : path === '/workspace' || (role && id)
         ? <WeddingWorkspace key={(id ?? '')+path} workspaceId={id ?? ''} initialView={role} pinned={Boolean(role)}/>
       : path === '/simulator' && selected ? <WeddingLab key={selected.wedding.id} wedding={selected.wedding}/>
-      : overview ? <main className="app-main wedding-site builder overview">
+      : overview ? <div className="app-main wedding-site builder overview">
         <p className="eyebrow">Wedding pickup operations</p><h1>{overview[0]}</h1><p>{overview[1]}</p>
         <section className="builder-panel"><h2>Choose a wedding</h2><div className="wedding-features">
           {choices.map(wedding=><article key={wedding.id}><span>{wedding.city}</span><h2>{wedding.name}</h2>
@@ -65,7 +71,11 @@ export function App() {
         </div><div className="wedding-actions"><a href="/workspace">Create a wedding</a>
           <a href={path+'?rehearsal=1'} hidden={path==='/map'}>Open Wedding 101 exercise</a></div></section>
         {path==='/health' && <ServiceLookup/>}
-      </main>
+        {original && <section className="original-workflow" aria-label="Wedding 101 practice workspace">
+          <h2>Wedding 101 practice workspace</h2><p>Try the original controls below. Changes stay in this practice workspace.</p>
+          {original}
+        </section>}
+      </div>
       : <main className="app-main"><h1>Page not found</h1><a href="/">Back to home</a></main>}
   </>
 }

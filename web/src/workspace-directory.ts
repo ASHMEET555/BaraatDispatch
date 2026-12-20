@@ -36,6 +36,8 @@ const seedId = (n:number)=>'ebd85499-23b0-4d3c-9947-'+String(n).padStart(12,'0')
 const services = ['12919','12002','12424','12302','IX2226','AI101','6E246','UK995']
 const festival: Wedding = {
   ...showcase, id:festivalId, name:'Ishaan & Meera Wedding',
+  hubs:{NZM:{name:'Hazrat Nizamuddin (NZM)',minutes:35},ANVT:{name:'Anand Vihar Terminal (ANVT)',minutes:55}},
+  points:{...showcase.points,NZM:[28588970,77253520],ANVT:[28648850,77315500]},
   cabs:Array.from({length:16},(_,i)=>({
     id:seedId(i+1),name:'Cab '+String(i+1).padStart(2,'0'),driver:'Driver '+(i+1),
     seats:i%3===0?6:4,bags:i%3===0?6:4,accessible:i%4===0,available:'2026-12-20T04:00',
@@ -44,7 +46,8 @@ const festival: Wedding = {
     const group=i%services.length
     return {...arrival,id:seedId(100+i),name:'Family '+String(i+1).padStart(2,'0'),people:1,bags:i%4===0?1:0,
       mode:group<4?'Train':'Flight',service:services[group],arrival:'2026-12-20T'+String(5+group).padStart(2,'0')+':15',
-      serviceDate:'2026-12-20',gate:group<4?'Ajmeri Gate':'T3 Arrivals',priority:i%5===0,accessible:i%8===0}
+      serviceDate:'2026-12-20',hub:group===1?'NZM':group===2?'ANVT':group<4?'Train':'Flight',
+      gate:['Ajmeri Gate','Sarai Kale Khan exit','Main forecourt','Paharganj exit','T3 Pillar 4','T3 Pillar 6','T3 Pillar 8','T3 Pillar 10'][group],priority:i%5===0,accessible:i%8===0}
   }),
   desks:['Station Desk','Airport Desk','Hotel','Roaming'].map((post,i)=>({
     id:seedId(200+i),name:['Riya','Kabir','Mansi','Vikram'][i],post,phone:'000000000'+(i+1),
@@ -54,5 +57,15 @@ export const examples = [showcase,festival]
 
 export function openExample(id:string) {
   const wedding=examples.find(item=>item.id===id)
-  if (wedding && !savedWorkspace(id)) localStorage.setItem('baraat.wedding.'+id,JSON.stringify({wedding,revision:1}))
+  const existing = savedWorkspace(id)
+  if (id === festivalId && existing && !existing.wedding.hubs) {
+    localStorage.setItem('baraat.wedding.'+id,JSON.stringify({revision:existing.revision+1,wedding:{
+      ...existing.wedding,hubs:festival.hubs,points:{...festival.points,...existing.wedding.points},
+      families:existing.wedding.families.map(family=>{
+        const original=festival.families.find(item=>item.id===family.id && item.service===family.service)
+        return original ? {...family,hub:original.hub,gate:['Ajmeri Gate','T3 Arrivals'].includes(family.gate)?original.gate:family.gate} : family
+      }),
+    }}))
+  }
+  if (wedding && !existing) localStorage.setItem('baraat.wedding.'+id,JSON.stringify({wedding,revision:1}))
 }

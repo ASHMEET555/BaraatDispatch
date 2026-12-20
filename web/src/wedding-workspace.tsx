@@ -1,7 +1,7 @@
 import {WorkspaceArrivals} from './workspace-arrivals'
 import {lazy, Suspense, useEffect, useState, type FormEvent} from 'react'
 import {cloudEnabled, cloudWorkspace, createRoleLink, signIn, type Workspace} from './wedding-api'
-import {buildItinerary, journeyKey, newWedding, pickupTime, type Wedding} from './wedding-plan'
+import {buildItinerary, hubName, journeyKey, newWedding, pickupTime, type Wedding} from './wedding-plan'
 
 const WorkspaceMap = lazy(() => import('./workspace-map').then(module => ({default:module.WorkspaceMap})))
 
@@ -93,7 +93,7 @@ export function WeddingWorkspace({workspaceId = storageId, initialView = 'Coordi
     const rowId = edit || crypto.randomUUID()
     const replace = <T extends {id: string},>(rows: T[], row: T) => edit
       ? rows.map(item => item.id === row.id ? row : item) : [...rows, row]
-    if (Array.from(form.entries()).some(([key,value]) => key !== 'serviceDate' && typeof value === 'string' && !value.trim())) {
+    if (Array.from(form.entries()).some(([key,value]) => !['serviceDate','hub'].includes(key) && typeof value === 'string' && !value.trim())) {
       setMessage('Fill in every field before continuing.')
       return
     }
@@ -113,7 +113,7 @@ export function WeddingWorkspace({workspaceId = storageId, initialView = 'Coordi
     if (step === 2) setWedding({...wedding, families: replace(wedding.families, {id: rowId, name: string('name'),
       people: number('people'), bags: number('bags'), priority: checked('priority'), accessible: checked('accessible'),
       wait: number('wait'), mode: string('mode') === 'Train' ? 'Train' : 'Flight', service: string('service').toUpperCase(),
-      arrival: string('arrival'), ...(string('serviceDate') ? {serviceDate:string('serviceDate')} : {}), gate: string('gate')})})
+      arrival: string('arrival'), ...(string('hub') && string('mode') === 'Train' ? {hub:string('hub')} : {}), ...(string('serviceDate') ? {serviceDate:string('serviceDate')} : {}), gate: string('gate')})})
     if (step === 3) setWedding({...wedding, desks: replace(wedding.desks, {id: rowId, name: string('name'), post: string('post'), phone: string('phone')})})
     event.currentTarget.reset()
     setEdit('')
@@ -239,6 +239,7 @@ export function WeddingWorkspace({workspaceId = storageId, initialView = 'Coordi
           <Field label="Bags" name="bags" type="number" min={0} max={120} value={family?.bags}/>
           <Field label="Maximum wait (minutes)" name="wait" type="number" min={0} max={180} value={family?.wait ?? 30}/>
           <label>Arrival mode<select name="mode" defaultValue={family?.mode}><option>Train</option><option>Flight</option></select></label>
+          {Object.keys(wedding.hubs ?? {}).length > 0 && <label>Rail pickup hub<select name="hub" defaultValue={family?.hub === 'Flight' ? '' : family?.hub}><option value="">Primary hub</option>{Object.entries(wedding.hubs ?? {}).map(([id,hub])=><option key={id} value={id}>{hub.name}</option>)}</select></label>}
           <Field label="Train or flight number" name="service" value={family?.service}/>
           <label>Operating date (optional)<input name="serviceDate" type="date" defaultValue={family?.serviceDate}/></label>
           <Field label="Scheduled arrival" name="arrival" type="datetime-local" value={family?.arrival}/>
@@ -284,7 +285,7 @@ export function WeddingWorkspace({workspaceId = storageId, initialView = 'Coordi
       {view === 'Guest' && actor && !visible.length && <p>Your pickup is awaiting coordinator review.</p>}
       {view !== 'Arrivals' && view !== 'Map'  && <div className="workspace-runs">{visible.map(run => <article key={`${run.cab}:${run.at}`}>
         <h3>{wedding.cabs.find(item => item.id === run.cab)?.name}</h3>
-        <p>{pickupTime(run.at)} · {run.mode === 'Train' ? wedding.station : wedding.airport}, {run.gate} → {wedding.hotel}</p>
+        <p>{pickupTime(run.at)} · {hubName(wedding,run.hub)}, {run.gate} → {wedding.hotel}</p>
         <p>Venue ETA {pickupTime(run.drop)}</p>
         <p>{wedding.families.filter(item => (view !== 'Guest' || item.id === actor) && run.families.includes(item.id)).map(item => item.name).join(', ')}</p>
       </article>)}</div>}

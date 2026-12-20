@@ -36,7 +36,7 @@ def _time(value):
 def validate(wedding, wedding_id):
     if not isinstance(wedding, dict) or wedding.get("id") != wedding_id:
         return False
-    if set(wedding) - {"points", "disruptions"} != {"id", "name", "city", "hotel", "station", "airport", "trainMinutes", "flightMinutes", "cabs", "families", "desks"}:
+    if set(wedding) - {"points", "disruptions", "hubs"} != {"id", "name", "city", "hotel", "station", "airport", "trainMinutes", "flightMinutes", "cabs", "families", "desks"}:
         return False
     if not all(_text(wedding[key]) for key in ("name", "city", "hotel", "station", "airport")):
         return False
@@ -62,7 +62,7 @@ def validate(wedding, wedding_id):
             return False
         ids = set()
         for row in rows:
-            if not isinstance(row, dict) or set(row) - ({"serviceDate"} if section == "families" else set()) != {"id", *rules}:
+            if not isinstance(row, dict) or set(row) - ({"serviceDate", "hub"} if section == "families" else set()) != {"id", *rules}:
                 return False
             if "serviceDate" in row and (not isinstance(row["serviceDate"], str) or not _time(row["serviceDate"] + "T00:00")):
                 return False
@@ -72,8 +72,19 @@ def validate(wedding, wedding_id):
             ids.add(row_id)
             if not all(check(row[field]) for field, check in rules.items()):
                 return False
+    hubs = wedding.get("hubs", {})
+    if not isinstance(hubs, dict) or len(hubs) > 16:
+        return False
+    for code, hub in hubs.items():
+        if not re.fullmatch(r"[A-Z]{2,5}", code) or not isinstance(hub, dict) or set(hub) != {"name", "minutes"}:
+            return False
+        if not _text(hub["name"]) or not _integer(hub["minutes"], 1, 360):
+            return False
+    for family in wedding["families"]:
+        if "hub" in family and (not isinstance(family["hub"], str) or family["hub"] not in {*hubs, family["mode"]}):
+            return False
     points = wedding.get("points", {})
-    if not isinstance(points, dict) or set(points) - {"Train", "Flight", "Hotel"}:
+    if not isinstance(points, dict) or set(points) - {"Train", "Flight", "Hotel", *hubs}:
         return False
     if any(not isinstance(point, list) or len(point) != 2 or
            not _integer(point[0], -90_000_000, 90_000_000) or
@@ -187,7 +198,8 @@ def itinerary(wedding):
     for family in sorted(families.values(), key=lambda f: (ready(f) + f["wait"] * minute, not f["priority"], f["id"])):
         earliest = ready(family)
         latest = earliest + family["wait"] * minute
-        duration = wedding["trainMinutes" if family["mode"] == "Train" else "flightMinutes"] * minute
+        hub = family.get("hub", family["mode"])
+        duration = wedding.get("hubs", {}).get(hub, {}).get("minutes", wedding["trainMinutes" if family["mode"] == "Train" else "flightMinutes"]) * minute
         candidates = []
         for cab in wedding["cabs"]:
             if cab["seats"] < family["people"] or cab["bags"] < family["bags"] or (family["accessible"] and not cab["accessible"]):
@@ -196,7 +208,7 @@ def itinerary(wedding):
             last = runs[-1] if runs else None
             available = last["drop"] + duration if last else millis(cab["available"])
             pool = next((run for run in runs
-                         if run["mode"] == family["mode"] and run["gate"] == family["gate"]
+                         if run["hub"] == hub and run["mode"] == family["mode"] and run["gate"] == family["gate"]
                          and earliest <= run["at"] <= latest
                          and family["people"] + sum(families[key]["people"] for key in run["families"]) <= cab["seats"]
                          and family["bags"] + sum(families[key]["bags"] for key in run["families"]) <= cab["bags"]), None)
@@ -209,7 +221,7 @@ def itinerary(wedding):
         if pool:
             pool["families"].append(family["id"])
         else:
-            pickups.append({"cab": cab_id, "families": [family["id"]], "mode": family["mode"],
+            pickups.append({"cab": cab_id, "families": [family["id"]], "mode": family["mode"], "hub": hub,
                             "gate": family["gate"], "at": departure, "drop": departure + duration})
     return sorted(pickups, key=lambda run: run["at"])
 
@@ -229,7 +241,7 @@ def role_view(table, token):
             continue
         rows.append({
             "cab": cabs[run["cab"]]["name"], "pickup": run["at"], "drop": run["drop"],
-            "hub": wedding["station" if run["mode"] == "Train" else "airport"], "gate": run["gate"],
+            "hub": wedding.get("hubs", {}).get(run["hub"], {}).get("name", wedding["station" if run["mode"] == "Train" else "airport"]), "gate": run["gate"],
             "families": [families[key]["name"] for key in run["families"]] if role == "Driver" else [families[actor]["name"]],
         })
     return {"name": wedding["name"], "hotel": wedding["hotel"], "revision": revision, "role": role, "pickups": rows}

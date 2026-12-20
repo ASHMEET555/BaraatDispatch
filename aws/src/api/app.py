@@ -507,7 +507,7 @@ def lambda_handler(event: dict[str, Any], context: object) -> dict[str, Any]:
                 if route_key.endswith("/road"):
                     points = wedding.get("points", {})
                     origin, destination = body.get("from"), body.get("to")
-                    if origin not in ("Train", "Flight", "Hotel") or destination not in ("Train", "Flight", "Hotel") or origin == destination or origin not in points or destination not in points:
+                    if not isinstance(origin, str) or not isinstance(destination, str) or origin == destination or origin not in points or destination not in points:
                         return _err(422, "MISSING_POINTS", "Save the two route endpoints first", trace_id)
                     status, result = road(table, [points[origin], points[destination]])
                 else:
